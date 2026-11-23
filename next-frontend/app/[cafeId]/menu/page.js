@@ -17,6 +17,7 @@ import { Input } from "../../../components/ui/Input";
 import { useMounted } from "../../../lib/useMounted";
 import { AppLoading } from "../../../components/AppLoading";
 import { MenuFloatingCart } from "../../../components/menu/MenuFloatingCart";
+import { MenuCard } from "../../../components/menu/MenuCard";
 import { useTableGuard } from "../../../lib/useTableGuard";
 import { getCafeWithCache } from "../../../lib/cafeClient";
 
@@ -385,59 +386,23 @@ export default function MenuPage() {
                   Based on dishes you&apos;ve enjoyed here before. Larger cards for easy tapping.
                 </p>
                 <div className="mt-4 flex gap-3 overflow-x-auto pb-1 no-scrollbar">
-                  {favoriteRows.map(({ menuItem: it, totalQty }) => {
+                  {favoriteRows.map(({ menuItem: it, totalQty }, idx) => {
                     const inCart = cart.find((x) => x._id === it._id);
-                    const available = it.isAvailable !== false;
                     return (
                       <div
                         key={it._id}
-                        className="menu-glow-card min-w-[220px] max-w-[260px] shrink-0 rounded-3xl p-0"
+                        className="min-w-[280px] sm:min-w-[340px] max-w-[360px] shrink-0"
                       >
-                        <div className="relative">
-                          <div className="relative h-36 w-full overflow-hidden bg-slate-100 sm:h-44">
-                            {it.image ? (
-                              <Image
-                                src={it.image}
-                                alt=""
-                                fill
-                                unoptimized
-                                sizes="(max-width: 768px) 220px, 260px"
-                                className="object-cover"
-                              />
-                            ) : (
-                              <div className="menu-card-image-fallback flex h-full w-full items-center justify-center text-lg font-bold text-white/85">
-                                {it.name?.[0] || "?"}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        <div className="p-4">
-                          <div className="menu-text line-clamp-2 text-base font-semibold leading-tight">{it.name}</div>
-                          <div className="menu-muted mt-1 text-[11px]">Ordered {totalQty}x total</div>
-                          <div className="menu-text mt-1 text-sm font-bold">INR {Number(it.price || 0).toFixed(0)}</div>
-                        </div>
-                        <div className="px-4 pb-4">
-                          {!inCart ? (
-                            <Button
-                              size="lg"
-                              className="w-full rounded-2xl"
-                              onClick={() => add(it)}
-                              disabled={!available}
-                            >
-                              <Plus size={18} /> Add to cart
-                            </Button>
-                          ) : (
-                            <div className="flex items-center justify-center gap-3">
-                              <Button variant="outline" onClick={() => remove(it)} className="h-12 w-12 rounded-2xl p-0 text-xl font-bold">
-                                -
-                              </Button>
-                              <div className="min-w-8 text-center text-lg font-bold">{inCart.qty}</div>
-                              <Button variant="outline" onClick={() => add(it)} className="h-12 w-12 rounded-2xl p-0 text-xl font-bold">
-                                +
-                              </Button>
-                            </div>
-                          )}
-                        </div>
+                        <MenuCard
+                          item={{
+                            ...it,
+                            description: it.description || `Ordered ${totalQty}x by you`,
+                          }}
+                          cartQty={inCart ? inCart.qty : 0}
+                          onAdd={() => add(it)}
+                          onRemove={() => remove(it)}
+                          index={idx}
+                        />
                       </div>
                     );
                   })}
@@ -470,31 +435,17 @@ export default function MenuPage() {
                       </span>
                     </div>
                     <div className="mt-3 grid gap-3">
-                      {specials.map((it) => {
+                      {specials.map((it, idx) => {
                         const inCart = cart.find((x) => x._id === it._id);
                         return (
-                          <div key={it._id} className="menu-panel border-venue-accent flex min-w-0 items-center justify-between gap-3 rounded-2xl p-3">
-                            <div className="min-w-0">
-                              <div className="menu-text text-sm font-semibold">{it.name}</div>
-                              <div className="menu-muted break-words text-xs">{it.description || "Chef recommended today."}</div>
-                              <div className="text-venue-primary mt-1 text-xs font-semibold">INR {Number(it.price || 0).toFixed(0)}</div>
-                            </div>
-                            {!inCart ? (
-                              <Button onClick={() => add(it)} className="h-8 shrink-0 rounded-full px-4 text-xs">
-                                <Plus size={14} className="text-white" /> Add
-                              </Button>
-                            ) : (
-                              <div className="flex items-center gap-2">
-                                <Button variant="outline" onClick={() => remove(it)} className="h-7 w-7 rounded-full p-0 text-base font-bold">
-                                  -
-                                </Button>
-                                <div className="min-w-6 text-center text-xs font-semibold">{inCart.qty}</div>
-                                <Button variant="outline" onClick={() => add(it)} className="h-7 w-7 rounded-full p-0 text-base font-bold">
-                                  +
-                                </Button>
-                              </div>
-                            )}
-                          </div>
+                          <MenuCard
+                            key={it._id}
+                            item={it}
+                            cartQty={inCart ? inCart.qty : 0}
+                            onAdd={() => add(it)}
+                            onRemove={() => remove(it)}
+                            index={idx}
+                          />
                         );
                       })}
                     </div>
@@ -511,106 +462,17 @@ export default function MenuPage() {
                     initial="hidden"
                     animate="show"
                   >
-                    {filteredItems.map((it) => {
+                    {filteredItems.map((it, idx) => {
                       const inCart = cart.find((x) => x._id === it._id);
-                      const available = it.isAvailable !== false;
-                      const isVeg = it.type === "veg";
-                      const isNonVeg = it.type === "non-veg";
                       return (
                         <motion.div key={it._id} variants={listItemVariants} transition={{ duration: 0.22 }}>
-                          <Card className="menu-glow-card overflow-hidden rounded-[2rem]">
-                            <CardContent className="!p-0">
-                              <div className="relative h-36 w-full sm:h-44">
-                                {it.image ? (
-                                  <Image
-                                    src={it.image}
-                                    alt={it.name}
-                                    fill
-                                    unoptimized
-                                    sizes="(max-width: 768px) 100vw, 448px"
-                                    className="object-cover"
-                                  />
-                                ) : (
-                                  <div className="menu-card-image-fallback h-36 w-full sm:h-44" />
-                                )}
-                                {!available && (
-                                  <div className="absolute inset-0 flex items-center justify-center bg-slate-900/55 text-xs font-semibold uppercase tracking-widest text-white">
-                                    Sold out
-                                  </div>
-                                )}
-                                <div className="absolute left-4 top-4 flex gap-2">
-                                  {isVeg && (
-                                    <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-emerald-700 shadow">
-                                      Veg
-                                    </span>
-                                  )}
-                                  {isNonVeg && (
-                                    <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-rose-700 shadow">
-                                      Non-veg
-                                    </span>
-                                  )}
-                                  {it.isSpecial && (
-                                    <span className="text-venue-primary rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold shadow">
-                                      Chef pick
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="p-3 sm:p-4">
-                                <div className="flex min-w-0 items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="menu-text text-base font-semibold">{it.name}</div>
-                                    <div className="menu-muted mt-1 break-words text-xs">
-                                      {it.description || "Fresh, handmade, and served warm."}
-                                    </div>
-                                  </div>
-                                  <div className="menu-text shrink-0 text-sm font-bold">INR {Number(it.price || 0).toFixed(0)}</div>
-                                </div>
-
-                                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                                  <div className="menu-muted flex min-w-0 flex-wrap items-center gap-2 text-xs">
-                                    <span className="menu-chip rounded-full px-2 py-0.5">{it.category || "Menu"}</span>
-                                    {available ? (
-                                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">Available</span>
-                                    ) : (
-                                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-slate-600">Unavailable</span>
-                                    )}
-                                    {inCart && (
-                                      <div className="ml-1 flex items-center gap-2">
-                                        <Button
-                                          variant="outline"
-                                          onClick={() => remove(it)}
-                                          className="h-7 w-7 rounded-full border-2 border-slate-400 bg-white p-0 text-lg font-bold text-slate-900 shadow-sm hover:bg-slate-100"
-                                        >
-                                          <span className="text-base leading-none">-</span>
-                                        </Button>
-                                        <div className="menu-text min-w-6 text-center text-xs font-semibold">{inCart.qty}</div>
-                                        <Button
-                                          variant="outline"
-                                          onClick={() => add(it)}
-                                          disabled={!available}
-                                          className="h-7 w-7 rounded-full border-2 border-slate-400 bg-white p-0 text-lg font-bold text-slate-900 shadow-sm hover:bg-slate-100 disabled:opacity-60"
-                                        >
-                                          <span className="text-base leading-none">+</span>
-                                        </Button>
-                                      </div>
-                                    )}
-                                  </div>
-                                  {!inCart ? (
-                                    <Button
-                                      onClick={() => add(it)}
-                                      className="h-9 rounded-full px-4 text-xs font-bold"
-                                      disabled={!available}
-                                    >
-                                      <Plus size={16} className="text-white" /> Add
-                                    </Button>
-                                  ) : (
-                                    null
-                                  )}
-                                </div>
-                              </div>
-                            </CardContent>
-                          </Card>
+                          <MenuCard
+                            item={it}
+                            cartQty={inCart ? inCart.qty : 0}
+                            onAdd={() => add(it)}
+                            onRemove={() => remove(it)}
+                            index={idx}
+                          />
                         </motion.div>
                       );
                     })}
