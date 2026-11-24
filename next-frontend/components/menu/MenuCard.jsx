@@ -181,19 +181,19 @@ export function MenuCard({
       </div>
 
       {/* Right Image / Gradient Fallback */}
-      <div className="relative w-28 h-28 sm:w-36 sm:h-36 shrink-0 self-center sm:self-stretch rounded-2xl overflow-hidden shadow-inner">
+      <div className="relative w-28 sm:w-36 md:w-40 shrink-0 self-stretch rounded-2xl overflow-hidden shadow-inner min-h-[112px] sm:min-h-[128px]">
         {item.image ? (
           <Image
             src={item.image}
             alt={item.name}
             fill
             unoptimized
-            sizes="(max-width: 640px) 112px, 144px"
+            sizes="(max-width: 640px) 112px, (max-width: 768px) 144px, 160px"
             className="object-cover"
           />
         ) : (
           <div
-            className={`h-full w-full bg-gradient-to-br ${gradientClass} flex items-center justify-center relative overflow-hidden`}
+            className={`absolute inset-0 bg-gradient-to-br ${gradientClass} flex items-center justify-center overflow-hidden`}
           >
             {/* Subtle aesthetic radial highlight */}
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-white/30 via-transparent to-black/10" />
