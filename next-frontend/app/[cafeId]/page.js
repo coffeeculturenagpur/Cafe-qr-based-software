@@ -41,7 +41,10 @@ export default function CafeEntryPage() {
     async function load() {
       try {
         const data = await getCafeWithCache(cafeId);
-        if (!cancelled) setCafe(data);
+        if (!cancelled) {
+          if (data) setCafe(data);
+          else setError("Cafe not found");
+        }
       } catch (e) {
         if (!cancelled) setError(e.message || "Failed to load cafe");
       }

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../lib/api";
-import { ordersBusinessDayQueryString } from "../../lib/staffOrderRange";
 import {
   filterKitchenLiveOrders,
   isKitchenLiveOrder,
@@ -141,50 +140,6 @@ function upsertOrder(list, order) {
   return copy;
 }
 
-function getOrderTotal(order, cafeInfo) {
-  const items = Array.isArray(order?.items) ? order.items : [];
-  const lineSum = items.reduce(
-    (sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0),
-    0,
-  );
-  const hasServerPricing =
-    typeof order?.subtotalAmount === "number" &&
-    typeof order?.taxAmount === "number";
-  const subtotal = hasServerPricing
-    ? Number(order.subtotalAmount)
-    : Number(order?.totalAmount || lineSum);
-  const discount =
-    typeof order?.discountAmount === "number"
-      ? Number(order.discountAmount)
-      : 0;
-  const taxRate = Number(cafeInfo?.taxPercent || 0);
-  const taxAmount = hasServerPricing
-    ? Number(order.taxAmount || 0)
-    : subtotal * (taxRate / 100);
-  return hasServerPricing
-    ? Number(order?.totalAmount || 0)
-    : Math.max(0, subtotal + taxAmount - discount);
-}
-
-function monthToDateOrdersQueryString() {
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-  return new URLSearchParams({
-    from: from.toISOString(),
-    to: now.toISOString(),
-    scope: "history",
-    status: "paid",
-    dateField: "paidAt",
-  }).toString();
-}
-
-function formatMonthLabel() {
-  return new Intl.DateTimeFormat("en-IN", {
-    month: "long",
-    year: "numeric",
-  }).format(new Date());
-}
-
 function createEmptyOrderDraft(defaultStatus = "pending") {
   return {
     tableNumber: "",
@@ -233,9 +188,6 @@ export default function KitchenPage() {
   );
 
   const [orders, setOrders] = useState([]);
-  const [businessDayOrders, setBusinessDayOrders] = useState([]);
-  const [todayOrders, setTodayOrders] = useState([]);
-  const [monthOrders, setMonthOrders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [quickOrderError, setQuickOrderError] = useState("");
@@ -266,20 +218,18 @@ export default function KitchenPage() {
   const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
   const [isCustomerSelected, setIsCustomerSelected] = useState(false);
   const [quickOrderItemSearch, setQuickOrderItemSearch] = useState("");
-  const [customerNotes, setCustomerNotes] = useState([]);
-  const [noteDraft, setNoteDraft] = useState({ customerName: "", phone: "", amountDue: "", note: "" });
-  const [notesHydrated, setNotesHydrated] = useState(false);
   const [editorSaving, setEditorSaving] = useState(false);
   const [expandedTables, setExpandedTables] = useState({});
   const [selectedTableKey, setSelectedTableKey] = useState("");
+  const [emptyKotTableNumber, setEmptyKotTableNumber] = useState(null);
   const [blinkingTables, setBlinkingTables] = useState({});
-  const [kitchenTab, setKitchenTab] = useState("kitchen");
   const [mobileOrderingTable, setMobileOrderingTable] = useState(null);
   const [mobileOrderingStatus, setMobileOrderingStatus] = useState("free");
   const [mobileOrderingOpen, setMobileOrderingOpen] = useState(false);
   const [mobilePrintModalOpen, setMobilePrintModalOpen] = useState(false);
   const [mobilePrintOrder, setMobilePrintOrder] = useState(null);
   const [mobilePrintBillType, setMobilePrintBillType] = useState("customer");
+  const [postPrintPromptOrder, setPostPrintPromptOrder] = useState(null);
   const tableCardRefs = useRef({});
   const pendingAlertOrderIdsRef = useRef(new Set());
   const alertTimeoutRef = useRef(null);
@@ -290,24 +240,6 @@ export default function KitchenPage() {
     window.clearTimeout(alertTimeoutRef.current);
     alertTimeoutRef.current = window.setTimeout(() => setAlertMsg(""), duration);
   }, []);
-
-  const stats = useMemo(() => {
-    const total = orders.length;
-    const queue = orders.filter((o) =>
-      ["pending", "accepted"].includes(o.status),
-    ).length;
-    const preparing = orders.filter((o) =>
-      ["preparing", "baking"].includes(o.status),
-    ).length;
-    const todayTotalOrders = businessDayOrders.length;
-    const todayRevenue = todayOrders
-      .filter((o) => String(o?.status || "").trim().toLowerCase() === "paid")
-      .reduce((sum, order) => sum + getOrderTotal(order, cafeInfo), 0);
-    const monthRevenue = monthOrders
-      .filter((o) => String(o?.status || "").trim().toLowerCase() === "paid")
-      .reduce((sum, order) => sum + getOrderTotal(order, cafeInfo), 0);
-    return { total, queue, preparing, todayTotalOrders, todayRevenue, monthRevenue };
-  }, [orders, businessDayOrders, todayOrders, monthOrders, cafeInfo]);
 
   const menuById = useMemo(
     () => new Map(menuItems.map((item) => [String(item._id), item])),
@@ -564,23 +496,6 @@ export default function KitchenPage() {
     }
   }, [allCategoryItemsMap, quickOrderCategory]);
 
-  useEffect(() => {
-    if (!mounted || !cafeId) return;
-    try {
-      const saved = window.localStorage.getItem(`chef-customer-notes:${cafeId}`);
-      setCustomerNotes(saved ? JSON.parse(saved) : []);
-    } catch {
-      setCustomerNotes([]);
-    } finally {
-      setNotesHydrated(true);
-    }
-  }, [cafeId, mounted]);
-
-  useEffect(() => {
-    if (!notesHydrated || !cafeId) return;
-    window.localStorage.setItem(`chef-customer-notes:${cafeId}`, JSON.stringify(customerNotes));
-  }, [cafeId, customerNotes, notesHydrated]);
-
   const draftItemsDetailed = useMemo(() => {
     return orderDraft.items
       .map((item, index) => {
@@ -693,22 +608,10 @@ export default function KitchenPage() {
       setError("");
       setMenuError("");
       try {
-        const businessDayQs = ordersBusinessDayQueryString({ startHour: 1 });
-        const todayRevenueQs = `${businessDayQs}&scope=history&status=paid&dateField=paidAt`;
-        const monthQs = monthToDateOrdersQueryString();
-        const [liveList, businessDayList, todayRevenueList, monthList, cafeData, menuData, popularItemsData, cigarettePrincipal] =
+        const [liveList, cafeData, menuData, popularItemsData, cigarettePrincipal] =
           await Promise.all([
             // Use server-time scoped query so the reset is independent of device clock.
             apiFetch(`/api/orders/${cafeId}?scope=kitchen_live`, {
-              headers: { ...(token ? authHeaders() : {}) },
-            }),
-            apiFetch(`/api/orders/${cafeId}?${businessDayQs}`, {
-              headers: { ...(token ? authHeaders() : {}) },
-            }),
-            apiFetch(`/api/orders/${cafeId}?${todayRevenueQs}`, {
-              headers: { ...(token ? authHeaders() : {}) },
-            }),
-            apiFetch(`/api/orders/${cafeId}?${monthQs}`, {
               headers: { ...(token ? authHeaders() : {}) },
             }),
             getCafeWithCache(cafeId, { force: forceStatic }),
@@ -726,12 +629,6 @@ export default function KitchenPage() {
             }).catch(() => null),
           ]);
         const normalizedLiveList = Array.isArray(liveList) ? liveList : [];
-        const normalizedBusinessDayList = Array.isArray(businessDayList) ? businessDayList : [];
-        const normalizedTodayList = Array.isArray(todayRevenueList) ? todayRevenueList : [];
-        const normalizedMonthList = Array.isArray(monthList) ? monthList : [];
-        setBusinessDayOrders(normalizedBusinessDayList);
-        setTodayOrders(normalizedTodayList);
-        setMonthOrders(normalizedMonthList);
         setOrders(filterKitchenLiveOrders(normalizedLiveList));
         setCafeInfo(cafeData || null);
         setMenuItems(Array.isArray(menuData) ? menuData : []);
@@ -783,6 +680,7 @@ export default function KitchenPage() {
 
     window.addEventListener("storage", handleStorage);
     const refreshCafeTableCount = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const freshCafe = await getCafeWithCache(cafeId, { force: true });
         setCafeInfo((current) => ({ ...(current || {}), ...(freshCafe || {}) }));
@@ -790,7 +688,7 @@ export default function KitchenPage() {
         // Keep the last known table count if a background refresh fails.
       }
     };
-    const refreshTimer = window.setInterval(refreshCafeTableCount, 15000);
+    const refreshTimer = window.setInterval(refreshCafeTableCount, 60000);
     return () => {
       window.removeEventListener("storage", handleStorage);
       window.clearInterval(refreshTimer);
@@ -838,9 +736,6 @@ export default function KitchenPage() {
       if (normalizedStatus !== "pending") {
         pendingAlertOrderIdsRef.current.delete(orderId);
       }
-      setBusinessDayOrders((prev) => upsertOrder(prev, order));
-      setTodayOrders((prev) => upsertOrder(prev, order));
-      setMonthOrders((prev) => upsertOrder(prev, order));
       if (!isKitchenLiveOrder(order)) {
         pendingAlertOrderIdsRef.current.delete(orderId);
         syncPendingAlertLoop();
@@ -913,9 +808,6 @@ export default function KitchenPage() {
         );
         return filterKitchenLiveOrders(next);
       });
-      setBusinessDayOrders((prev) => upsertOrder(prev, updated));
-      setTodayOrders((prev) => upsertOrder(prev, updated));
-      setMonthOrders((prev) => upsertOrder(prev, updated));
       if (String(status).toLowerCase() === "paid") {
         showAlert(
           `${formatKitchenTableLabel(updated?.tableNumber)} order marked paid and moved to history.`,
@@ -942,6 +834,22 @@ export default function KitchenPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleMarkTablePaid = async (tableSelection) => {
+    const tableNumber = Number(tableSelection?.tableNumber || 0);
+    if (!tableNumber) return;
+    const tableGroup = groupedOrders.find((g) => Number(g.tableNumber) === tableNumber);
+    const activeOrders = (tableGroup?.orders || []).filter(
+      (order) => !["paid", "rejected"].includes(String(order?.status || "").toLowerCase()),
+    );
+    if (activeOrders.length === 0) return;
+
+    for (const order of activeOrders) {
+      // eslint-disable-next-line no-await-in-loop
+      await setStatus(order._id, "paid");
+    }
+    setBlinkingTables((prev) => ({ ...prev, [tableNumber]: false }));
   };
 
   const openNewOrderEditor = () => {
@@ -1056,36 +964,6 @@ export default function KitchenPage() {
     setCustomerSuggestions([]);
     setShowCustomerSuggestions(false);
     setIsCustomerSelected(false);
-  };
-
-  const addCustomerNote = (event) => {
-    event.preventDefault();
-    const customerName = noteDraft.customerName.trim();
-    const note = noteDraft.note.trim();
-    if (!customerName || !note) return;
-    setCustomerNotes((previous) => [
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        customerName,
-        phone: noteDraft.phone.trim(),
-        amountDue: Number(noteDraft.amountDue || 0),
-        note,
-        status: "open",
-        createdAt: new Date().toISOString(),
-      },
-      ...previous,
-    ]);
-    setNoteDraft({ customerName: "", phone: "", amountDue: "", note: "" });
-  };
-
-  const toggleCustomerNoteStatus = (id) => {
-    setCustomerNotes((previous) => previous.map((entry) => (
-      entry.id === id ? { ...entry, status: entry.status === "paid" ? "open" : "paid" } : entry
-    )));
-  };
-
-  const removeCustomerNote = (id) => {
-    setCustomerNotes((previous) => previous.filter((entry) => entry.id !== id));
   };
 
   const printReceiptBrowser = (order, billType = "customer") => {
@@ -1545,12 +1423,20 @@ export default function KitchenPage() {
     return true;
   };
 
+  const maybeOpenPostPrintPrompt = (order) => {
+    const normalized = String(order?.status || "").toLowerCase().trim();
+    if (!order?._id || normalized === "paid" || normalized === "rejected") return;
+    setPostPrintPromptOrder(order);
+  };
+
   const printReceipt = async (order, billType = "customer") => {
     if (!order) return false;
     const prefs = getPrinterPreferences();
 
     if (prefs.mode === PRINTER_MODES.BROWSER) {
-      return printReceiptBrowser(order, billType);
+      const ok = printReceiptBrowser(order, billType);
+      if (ok) maybeOpenPostPrintPrompt(order);
+      return ok;
     }
 
     if (prefs.mode === PRINTER_MODES.ASK) {
@@ -1569,7 +1455,9 @@ export default function KitchenPage() {
       });
 
       if (res.status === "browser_fallback") {
-        return printReceiptBrowser(order, billType);
+        const ok = printReceiptBrowser(order, billType);
+        if (ok) maybeOpenPostPrintPrompt(order);
+        return ok;
       }
       if (res.status === "need_prompt") {
         setMobilePrintOrder(order);
@@ -1583,6 +1471,7 @@ export default function KitchenPage() {
         "info",
         3500
       );
+      maybeOpenPostPrintPrompt(order);
       return true;
     } catch (err) {
       console.warn("Thermal print error, opening printer modal:", err);
@@ -1648,8 +1537,13 @@ export default function KitchenPage() {
   const openTableOrders = useCallback((tableSelection) => {
     const tableKey = tableSelection?.tableKey;
     const tableNumber = Number(tableSelection?.tableNumber || 0);
-    if (!tableKey || !tableSelection?.hasOrders) return;
+    const hasOrders = Boolean(
+      tableSelection?.hasOrders ||
+      (Array.isArray(tableSelection?.orders) && tableSelection.orders.length > 0),
+    );
+    if (!tableKey || !hasOrders) return;
 
+    setEmptyKotTableNumber(null);
     setSelectedTableKey(tableKey);
     setExpandedTables((prev) => ({ ...prev, [tableKey]: true }));
     if (tableNumber > 0) {
@@ -1664,24 +1558,31 @@ export default function KitchenPage() {
     }, 160);
   }, []);
 
+  const openKotModal = useCallback(
+    (tableSelection) => {
+      const tableNumber = Number(tableSelection?.tableNumber || 0);
+      if (!tableNumber) return;
+      const existingGroup = groupedOrders.find((g) => Number(g.tableNumber) === tableNumber);
+      if (existingGroup && existingGroup.orders.length > 0) {
+        openTableOrders({ ...existingGroup, hasOrders: true });
+        return;
+      }
+      setSelectedTableKey("");
+      setEmptyKotTableNumber(tableNumber);
+      setBlinkingTables((prev) => ({ ...prev, [tableNumber]: false }));
+    },
+    [groupedOrders, openTableOrders],
+  );
+
   const handleDialPadTableSelect = useCallback(
     (tableSelection) => {
       const tableNumber = Number(tableSelection?.tableNumber || 0);
       const isMobile = typeof window !== "undefined" && window.innerWidth < 1024;
+      const existingGroup = groupedOrders.find((g) => Number(g.tableNumber) === tableNumber);
+      const lockedOrder = existingGroup?.orders?.[0] || null;
 
       if (isMobile) {
         if (tableNumber > 0) {
-          // If table has a pending order (e.g. customer just scanned QR and ordered!),
-          // open Kitchen Order View immediately so staff can review and accept with 1 tap!
-          if (tableSelection?.status === "pending" || tableSelection?.hasOrders) {
-            const group = groupedOrders.find((g) => Number(g.tableNumber) === tableNumber);
-            if (group) {
-              openTableOrders(group);
-              setBlinkingTables((prev) => ({ ...prev, [tableNumber]: false }));
-              return;
-            }
-          }
-
           setMobileOrderingTable(tableNumber);
           setMobileOrderingStatus(tableSelection?.status || "free");
           setMobileOrderingOpen(true);
@@ -1689,7 +1590,6 @@ export default function KitchenPage() {
         }
       } else {
         if (tableNumber > 0) {
-          // If clicking a table that is already selected and has active orders, open table orders modal
           if (
             Number(quickOrderDraft.tableNumber) === tableNumber &&
             tableSelection?.hasOrders
@@ -1702,18 +1602,18 @@ export default function KitchenPage() {
           setQuickOrderDraft((prev) => ({
             ...prev,
             tableNumber: String(tableNumber),
+            customerName: lockedOrder ? (lockedOrder.customerName || "") : "",
+            phone: lockedOrder ? (lockedOrder.phone || "") : "",
           }));
+          setIsCustomerSelected(Boolean(lockedOrder));
           setBlinkingTables((prev) => ({ ...prev, [tableNumber]: false }));
         }
       }
     },
-    [openTableOrders, lastConfirmedQuickOrder, quickOrderDraft.tableNumber],
+    [groupedOrders, openTableOrders, lastConfirmedQuickOrder, quickOrderDraft.tableNumber],
   );
 
   const handleMobileOrderCreated = (updated) => {
-    setBusinessDayOrders((prev) => upsertOrder(prev, updated));
-    setTodayOrders((prev) => upsertOrder(prev, updated));
-    setMonthOrders((prev) => upsertOrder(prev, updated));
     if (isKitchenLiveOrder(updated)) {
       setOrders((prev) => upsertOrder(prev, updated));
     }
@@ -1733,6 +1633,17 @@ export default function KitchenPage() {
     if (!num) return null;
     return groupedOrders.find((g) => Number(g.tableNumber) === num) || null;
   }, [groupedOrders, quickOrderDraft.tableNumber]);
+  const desktopLockedOrder = desktopSelectedTableGroup?.orders?.[0] || null;
+
+  useEffect(() => {
+    if (!desktopLockedOrder) return;
+    setQuickOrderDraft((prev) => ({
+      ...prev,
+      customerName: desktopLockedOrder.customerName || prev.customerName,
+      phone: desktopLockedOrder.phone || "",
+    }));
+    setIsCustomerSelected(true);
+  }, [desktopLockedOrder?._id, desktopLockedOrder?.customerName, desktopLockedOrder?.phone]);
 
   const addDraftItem = (menuItemId) => {
     const resolvedMenuItemId = menuItemId
@@ -1807,9 +1718,6 @@ export default function KitchenPage() {
               body: JSON.stringify(payload),
             });
 
-      setBusinessDayOrders((prev) => upsertOrder(prev, updated));
-      setTodayOrders((prev) => upsertOrder(prev, updated));
-      setMonthOrders((prev) => upsertOrder(prev, updated));
       if (isKitchenLiveOrder(updated)) {
         setOrders((prev) => upsertOrder(prev, updated));
       } else {
@@ -1842,9 +1750,6 @@ export default function KitchenPage() {
         body: JSON.stringify(result.payload),
       });
 
-      setBusinessDayOrders((prev) => upsertOrder(prev, updated));
-      setTodayOrders((prev) => upsertOrder(prev, updated));
-      setMonthOrders((prev) => upsertOrder(prev, updated));
       if (isKitchenLiveOrder(updated)) {
         setOrders((prev) => upsertOrder(prev, updated));
       } else {
@@ -1868,7 +1773,10 @@ export default function KitchenPage() {
 
   if (!authReady) {
     return (
-      <StaffShell title="Chef dashboard" subtitle="Loading…">
+      <StaffShell
+        title="Chef dashboard"
+        titleIcon={<Utensils className="h-5 w-5 text-orange-600 dark:text-orange-400" aria-hidden="true" />}
+      >
         <AppLoading label="Authenticating" />
       </StaffShell>
     );
@@ -1879,209 +1787,32 @@ export default function KitchenPage() {
       staffNav={{
         variant: "kitchen",
         onRefresh: () => loadKitchenData({ forceStatic: true }),
+        refreshLabel: "Refresh",
         historyHref: "/kitchen/history",
+        cafeInfo,
+        onOpenPrinterSettings: () => {
+          setMobilePrintOrder(null);
+          setMobilePrintBillType("customer");
+          setMobilePrintModalOpen(true);
+        },
       }}
-      badge={
-        <span className="inline-flex items-center gap-2 rounded-full bg-white/80 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-orange-700 shadow">
-          Kitchen Operations
-        </span>
-      }
       title="Chef dashboard"
-      subtitle="Take orders, prepare them, serve guests, and complete payment from one dashboard."
+      titleIcon={<Utensils className="h-5 w-5 text-orange-600 dark:text-orange-400" aria-hidden="true" />}
       wide
-      actions={
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setMobilePrintOrder(null);
-              setMobilePrintBillType("customer");
-              setMobilePrintModalOpen(true);
-            }}
-            className="h-9 px-3 gap-1.5 text-xs font-bold border-orange-300 dark:border-orange-800 text-orange-800 dark:text-orange-200 hover:bg-orange-50 dark:hover:bg-orange-950/40"
-            title="Printer Settings (Bluetooth / RawBT / Browser)"
-          >
-            <Printer className="h-4 w-4" />
-            <span className="hidden sm:inline">Printer</span>
-          </Button>
-          <SoundControl />
-        </div>
-      }
       contentClassName="w-full max-w-none pb-10"
     >
       <div className="space-y-6">
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(18rem,0.9fr)]" aria-label="Kitchen overview">
-          <div className="order-2 grid grid-cols-2 items-start gap-2.5 self-start sm:gap-3 lg:order-1">
-            <div className="min-h-[105px] rounded-2xl border border-orange-200/80 bg-gradient-to-br from-white to-orange-50/70 p-2.5 shadow-sm dark:border-orange-900/70 dark:from-slate-900 dark:to-orange-950/30 sm:min-h-[132px] sm:rounded-3xl sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-orange-700 dark:text-orange-300">
-                <ClipboardList className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                <span className="text-[10px] font-black uppercase tracking-[0.14em]">Today</span>
-              </div>
-              <div className="mt-2 text-2xl font-black tabular-nums tracking-tight text-slate-950 dark:text-slate-100 sm:mt-3 sm:text-3xl">
-                {stats.todayTotalOrders}
-              </div>
-              <div className="mt-1 text-[11px] font-bold text-slate-600 dark:text-slate-400 sm:text-xs">
-                Orders received
-              </div>
-            </div>
-            <div className="min-h-[105px] rounded-2xl border border-orange-200/80 bg-white p-2.5 shadow-sm dark:border-orange-900/70 dark:bg-slate-900 sm:min-h-[132px] sm:rounded-3xl sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-orange-700 dark:text-orange-300">
-                <Activity className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                <span className="text-[10px] font-black uppercase tracking-[0.14em]">Now</span>
-              </div>
-              <div className="mt-2 text-2xl font-black tabular-nums tracking-tight text-orange-950 dark:text-orange-200 sm:mt-3 sm:text-3xl">
-                {stats.total}
-              </div>
-              <div className="mt-1 text-[11px] font-bold text-slate-600 dark:text-slate-400 sm:text-xs">
-                Active on board
-              </div>
-            </div>
-            <div className="min-h-[105px] rounded-2xl border border-sky-200/80 bg-white p-2.5 shadow-sm dark:border-sky-900/70 dark:bg-slate-900 sm:min-h-[132px] sm:rounded-3xl sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-sky-700 dark:text-sky-300">
-                <ListChecks className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                <span className="text-[10px] font-black uppercase tracking-[0.14em]">Next</span>
-              </div>
-              <div className="mt-2 text-2xl font-black tabular-nums tracking-tight text-slate-950 dark:text-slate-100 sm:mt-3 sm:text-3xl">
-                {stats.queue}
-              </div>
-              <div className="mt-1 text-[11px] font-bold text-slate-600 dark:text-slate-400 sm:text-xs">
-                In the queue
-              </div>
-            </div>
-            <div className="min-h-[105px] rounded-2xl border border-amber-200/80 bg-white p-2.5 shadow-sm dark:border-amber-900/70 dark:bg-slate-900 sm:min-h-[132px] sm:rounded-3xl sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-amber-700 dark:text-amber-300">
-                <Utensils className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                <span className="text-[10px] font-black uppercase tracking-[0.14em]">Cook</span>
-              </div>
-              <div className="mt-2 text-2xl font-black tabular-nums tracking-tight text-slate-950 dark:text-slate-100 sm:mt-3 sm:text-3xl">
-                {stats.preparing}
-              </div>
-              <div className="mt-1 text-[11px] font-bold text-slate-600 dark:text-slate-400 sm:text-xs">
-                Being prepared
-              </div>
-            </div>
-          </div>
-          <div className="order-1 relative overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-teal-50 to-white p-4 text-emerald-950 shadow-[0_16px_36px_-18px_rgba(6,78,59,0.24)] dark:border-emerald-700 dark:from-emerald-950 dark:via-emerald-900 dark:to-teal-900 dark:text-white dark:shadow-[0_16px_36px_-18px_rgba(6,78,59,0.65)] sm:rounded-3xl sm:p-6 lg:order-2">
-            <div className="absolute -right-10 -top-12 h-36 w-36 rounded-full bg-emerald-300/30 blur-2xl dark:bg-emerald-300/15" />
-            <div className="relative flex h-full flex-col justify-between gap-4 sm:gap-7">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-100">
-                    <IndianRupee className="h-4 w-4 text-emerald-600 dark:text-emerald-200" aria-hidden="true" />
-                    <span className="text-[11px] font-black uppercase tracking-[0.16em]">Revenue desk</span>
-                  </div>
-                  <p className="mt-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-100/80 sm:mt-2 sm:text-sm">
-                    Revenue today
-                  </p>
-                </div>
-                <ArrowUpRight className="h-5 w-5 text-emerald-700 dark:text-emerald-200" aria-hidden="true" />
-              </div>
-              <div>
-                <div className="text-3xl font-black tabular-nums tracking-tight sm:text-5xl">
-                  ₹{stats.todayRevenue.toFixed(0)}
-                </div>
-                <div className="mt-3 flex flex-wrap items-end justify-between gap-2 border-t border-emerald-200 pt-3 dark:border-white/15 sm:mt-5 sm:gap-3 sm:pt-4">
-                  <div>
-                    <div className="text-[10px] font-black uppercase tracking-[0.14em] text-emerald-700/75 dark:text-emerald-200/75">
-                      {formatMonthLabel()} · MTD
-                    </div>
-                    <div className="mt-0.5 text-xl font-extrabold tabular-nums sm:mt-1 sm:text-2xl">
-                      ₹{stats.monthRevenue.toFixed(0)}
-                    </div>
-                  </div>
-                  <div className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-800 dark:bg-white/10 dark:text-emerald-100 sm:px-3 sm:py-1.5 sm:text-[11px]">
-                    Excludes rejected
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div className="flex w-full flex-wrap items-center gap-2 sm:gap-3">
-          <div
-            role="status"
-            aria-live="polite"
-            title={`Socket.IO: ${socketState}`}
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-bold ${
-              socketState === "connected"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : socketState === "connecting"
-                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                  : "border-rose-200 bg-rose-50 text-rose-800"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`h-2 w-2 rounded-full ${
-                socketState === "connected"
-                  ? "animate-pulse bg-emerald-500"
-                  : socketState === "connecting"
-                    ? "bg-amber-500"
-                    : "bg-rose-500"
-              }`}
-            />
-            {socketState === "connected"
-              ? "Live"
-              : socketState === "connecting"
-                ? "Connecting"
-                : "Offline"}
-          </div>
-          <Button
-            variant="outline"
-            onClick={() => loadKitchenData({ forceStatic: true })}
-            disabled={!cafeId || loading}
-            className="min-h-[42px] min-w-[110px]"
-          >
-            <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-            Refresh
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-[42px] min-w-[140px] text-xs sm:text-sm"
-            onClick={() => requestNotificationPermission()}
-          >
-            <BellRing className="mr-2 h-4 w-4" aria-hidden="true" />
-            Enable alerts
-          </Button>
-          <Link
-            href="/kitchen/history"
-            className="inline-flex min-h-[42px] items-center rounded-full border border-orange-200 bg-white px-4 py-2 text-sm font-semibold text-orange-800 shadow-sm hover:bg-orange-50 dark:border-orange-800 dark:bg-slate-900 dark:text-orange-300 dark:hover:bg-slate-800"
-          >
-            History
-          </Link>
-          <Button
-            className="min-h-[42px]"
-            onClick={openNewOrderEditor}
-            disabled={!cafeId || menuLoading}
-          >
-            Manual order
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-[42px] border-amber-300 text-amber-800 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950/40"
-            onClick={() => {
-              setKitchenTab("cigarettes");
-              window.setTimeout(() => document.getElementById("cigarette-counter")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
-            }}
-          >
-            Manual cigarette order
-          </Button>
-        </div>
-
-        {/* ── Mobile View: Table Dial Pad shown right after revenue/toolbar ── */}
+        {/* ── Mobile View: Default Tables View directly on open ── */}
         <div className="block lg:hidden">
           <TableStatusPad
-            title="Table dial pad"
-            subtitle="Click a table number to open counter-based ordering."
+            title="Tables"
+            subtitle="Click a table to take an order, or tap ⋮ for KOT & billing."
             totalTables={cafeInfo?.numberOfTables}
             groups={groupedOrders}
             expandedTables={expandedTables}
             onSelectTable={handleDialPadTableSelect}
+            onOpenKot={openKotModal}
+            onMarkTablePaid={handleMarkTablePaid}
             blinkingTableNumbers={blinkingTables}
             selectedTableNumber={selectedGroup?.tableNumber}
           />
@@ -2092,7 +1823,7 @@ export default function KitchenPage() {
         {lastCreatedOrder && (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-sm ring-1 ring-emerald-100/60 backdrop-blur-sm flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800 shrink-0">
                 <Check className="h-6 w-6" />
               </div>
               <div className="min-w-0">
@@ -2115,143 +1846,19 @@ export default function KitchenPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setKitchenTab("kitchen")}
-            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-              kitchenTab === "kitchen"
-                ? "bg-orange-600 text-white shadow"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            }`}
-          >
-            Kitchen
-          </button>
-          <button
-            type="button"
-            onClick={() => setKitchenTab("cigarettes")}
-            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-              kitchenTab === "cigarettes"
-                ? "bg-amber-700 text-white shadow"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            }`}
-          >
-            Cigarettes
-          </button>
-          <button
-            type="button"
-            onClick={() => setKitchenTab("notes")}
-            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
-              kitchenTab === "notes"
-                ? "bg-slate-900 text-white shadow"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            }`}
-          >
-            <StickyNote className="h-4 w-4" />
-            Notes
-            {customerNotes.filter((entry) => entry.status !== "paid").length ? (
-              <span className="rounded-full bg-white/20 px-1.5 text-xs">
-                {customerNotes.filter((entry) => entry.status !== "paid").length}
-              </span>
-            ) : null}
-          </button>
-        </div>
-
-        {kitchenTab === "cigarettes" ? (
-          <CigarettePanel id="cigarette-counter" cafeId={cafeId} token={token} cafeInfo={cafeInfo} canCreate canMarkPaid canManagePrincipal />
-        ) : kitchenTab === "notes" ? (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(20rem,0.8fr)_minmax(0,1.5fr)]">
-            <form onSubmit={addCustomerNote} className="rounded-3xl border border-slate-200 bg-white/90 p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/80">
-              <div className="flex items-start gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-50 text-orange-600 dark:bg-orange-950/30 dark:text-orange-400">
-                  <StickyNote className="h-5 w-5" />
-                </div>
-                <div>
-                  <div className="text-lg font-black text-slate-900 dark:text-slate-100">Add customer note</div>
-                  <div className="mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400">Record unpaid balances, regular-customer arrangements, or reminders for later collection.</div>
-                </div>
-              </div>
-              <div className="mt-5 space-y-4">
-                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Customer name <span className="text-red-600">*</span>
-                  <Input className="mt-1.5" value={noteDraft.customerName} onChange={(e) => setNoteDraft((previous) => ({ ...previous, customerName: e.target.value }))} placeholder="Customer name" required />
-                </label>
-                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Phone number <span className="font-normal normal-case">(optional)</span>
-                  <Input className="mt-1.5" value={noteDraft.phone} onChange={(e) => setNoteDraft((previous) => ({ ...previous, phone: sanitizePhoneInput(e.target.value) }))} placeholder="Phone number" type="tel" inputMode="numeric" pattern="[0-9]*" maxLength={10} />
-                </label>
-                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Amount due <span className="font-normal normal-case">(optional)</span>
-                  <Input className="mt-1.5" value={noteDraft.amountDue} onChange={(e) => setNoteDraft((previous) => ({ ...previous, amountDue: e.target.value }))} placeholder="0.00" type="number" min="0" step="0.01" />
-                </label>
-                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Note <span className="text-red-600">*</span>
-                  <Textarea className="mt-1.5 min-h-[8rem]" value={noteDraft.note} onChange={(e) => setNoteDraft((previous) => ({ ...previous, note: e.target.value }))} placeholder="Example: Regular customer — will clear the balance at month end." required />
-                </label>
-                <Button type="submit" className="w-full">Save note</Button>
-              </div>
-            </form>
-
-            <section className="rounded-3xl border border-slate-200 bg-white/90 p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/80">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                <div>
-                  <div className="text-lg font-black text-slate-900 dark:text-slate-100">Payment notes</div>
-                  <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">Open dues stay here until the customer pays.</div>
-                </div>
-                <div className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-bold text-orange-800 dark:border-orange-500/20 dark:bg-orange-950/30 dark:text-orange-300">
-                  {customerNotes.filter((entry) => entry.status !== "paid").length} open
-                </div>
-              </div>
-              <div className="mt-4 space-y-3">
-                {customerNotes.length ? customerNotes.map((entry) => (
-                  <article key={entry.id} className={`rounded-2xl border p-4 ${entry.status === "paid" ? "border-emerald-200 bg-emerald-50/50 dark:border-emerald-500/20 dark:bg-emerald-950/10" : "border-orange-200 bg-orange-50/40 dark:border-orange-500/20 dark:bg-orange-950/10"}`}>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="text-base font-black text-slate-900 dark:text-slate-100">{entry.customerName}</div>
-                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${entry.status === "paid" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" : "bg-orange-100 text-orange-800 dark:bg-orange-950/50 dark:text-orange-300"}`}>{entry.status === "paid" ? "Paid" : "Open due"}</span>
-                        </div>
-                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{entry.phone || "No phone number"} · {new Date(entry.createdAt).toLocaleDateString()}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount due</div>
-                        <div className="text-lg font-black tabular-nums text-slate-900 dark:text-slate-100">₹{Number(entry.amountDue || 0).toFixed(2)}</div>
-                      </div>
-                    </div>
-                    <div className="mt-3 rounded-xl bg-white/80 px-3 py-2 text-sm leading-relaxed text-slate-700 dark:bg-slate-950/40 dark:text-slate-300">{entry.note}</div>
-                    <div className="mt-3 flex flex-wrap justify-end gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={() => toggleCustomerNoteStatus(entry.id)}>
-                        <CheckCircle2 className="mr-1.5 h-4 w-4" />
-                        {entry.status === "paid" ? "Mark open" : "Mark paid"}
-                      </Button>
-                      <Button type="button" variant="danger" size="sm" onClick={() => removeCustomerNote(entry.id)}>
-                        <Trash2 className="mr-1.5 h-4 w-4" /> Delete
-                      </Button>
-                    </div>
-                  </article>
-                )) : (
-                  <div className="rounded-2xl border border-dashed border-slate-300 px-5 py-16 text-center dark:border-slate-700">
-                    <StickyNote className="mx-auto h-8 w-8 text-slate-400" />
-                    <div className="mt-3 text-sm font-bold text-slate-700 dark:text-slate-200">No payment notes yet</div>
-                    <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">Saved notes will appear here for follow-up.</div>
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
-        ) : (
-          <>
         {/* ── Desktop Top Row: Table Dial Pad (Left) & Checkout Panel (Right) ── */}
         <div className="hidden lg:grid min-w-0 items-start gap-4 overflow-x-hidden sm:gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(24rem,0.95fr)]">
           {/* Table Dial Pad */}
           <div className="min-w-0">
             <TableStatusPad
-              title="Table dial pad"
-              subtitle="Click a table number to select for counter ordering or view orders."
+              title="Tables"
+              subtitle="Click a table to take an order, or tap ⋮ for KOT & billing."
               totalTables={cafeInfo?.numberOfTables}
               groups={groupedOrders}
               expandedTables={expandedTables}
               onSelectTable={handleDialPadTableSelect}
+              onOpenKot={openKotModal}
+              onMarkTablePaid={handleMarkTablePaid}
               blinkingTableNumbers={blinkingTables}
               selectedTableNumber={quickOrderDraft.tableNumber ? Number(quickOrderDraft.tableNumber) : (selectedGroup?.tableNumber || null)}
             />
@@ -2276,11 +1883,16 @@ export default function KitchenPage() {
                     Current order
                   </div>
                   {quickOrderDraft.tableNumber ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-black text-orange-900 dark:bg-orange-950/60 dark:text-orange-300">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-orange-100 px-2.5 py-0.5 text-xs font-black text-orange-900 dark:bg-orange-950/60 dark:text-orange-300">
                       Table {quickOrderDraft.tableNumber}
                       <button
                         type="button"
-                        onClick={() => setQuickOrderDraft((prev) => ({ ...prev, tableNumber: "" }))}
+                        onClick={() => setQuickOrderDraft((prev) => ({
+                          ...prev,
+                          tableNumber: "",
+                          customerName: desktopLockedOrder ? "" : prev.customerName,
+                          phone: desktopLockedOrder ? "" : prev.phone,
+                        }))}
                         className="text-orange-700 hover:text-red-600 dark:text-orange-400"
                         title="Clear table (switch to walk-in)"
                       >
@@ -2288,7 +1900,7 @@ export default function KitchenPage() {
                       </button>
                     </span>
                   ) : (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                    <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                       Walk-in
                     </span>
                   )}
@@ -2310,7 +1922,7 @@ export default function KitchenPage() {
                     View active ({desktopSelectedTableGroup.orders.length})
                   </Button>
                 )}
-                <div className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-950/30 dark:text-emerald-400">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-950/30 dark:text-emerald-400">
                   {quickOrderDraftItemsDetailed.reduce((sum, item) => sum + item.qty, 0)} item
                   {quickOrderDraftItemsDetailed.reduce((sum, item) => sum + item.qty, 0) === 1 ? "" : "s"}
                 </div>
@@ -2332,6 +1944,11 @@ export default function KitchenPage() {
 
             {/* Form Fields: Table, Customer Name, Phone, Notes */}
             <div className="mt-3 space-y-2.5">
+              {desktopLockedOrder && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                  Table {quickOrderDraft.tableNumber} is reserved for <strong>{desktopLockedOrder.customerName || "current guest"}</strong> — new items will consolidate into their active bill until paid.
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Table # <span className="font-normal normal-case">(optional)</span>
@@ -2340,7 +1957,18 @@ export default function KitchenPage() {
                     value={quickOrderDraft.tableNumber}
                     onChange={(e) => {
                       if (lastConfirmedQuickOrder) setLastConfirmedQuickOrder(null);
-                      setQuickOrderDraft((prev) => ({ ...prev, tableNumber: e.target.value }));
+                      const nextTableVal = e.target.value;
+                      const nextGroup = groupedOrders.find(
+                        (g) => Number(g.tableNumber) === Number(nextTableVal || 0),
+                      );
+                      const nextLocked = nextGroup?.orders?.[0] || null;
+                      setQuickOrderDraft((prev) => ({
+                        ...prev,
+                        tableNumber: nextTableVal,
+                        customerName: nextLocked ? (nextLocked.customerName || "") : (desktopLockedOrder ? "" : prev.customerName),
+                        phone: nextLocked ? (nextLocked.phone || "") : (desktopLockedOrder ? "" : prev.phone),
+                      }));
+                      setIsCustomerSelected(Boolean(nextLocked));
                     }}
                     placeholder="Table #"
                     type="number"
@@ -2352,9 +1980,11 @@ export default function KitchenPage() {
                 <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Phone <span className="font-normal normal-case">(optional)</span>
                   <Input
-                    className="mt-1 h-9 text-sm"
+                    className={`mt-1 h-9 text-sm ${desktopLockedOrder ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : ""}`}
                     value={quickOrderDraft.phone}
+                    readOnly={Boolean(desktopLockedOrder)}
                     onChange={(e) => {
+                      if (desktopLockedOrder) return;
                       if (lastConfirmedQuickOrder) setLastConfirmedQuickOrder(null);
                       setQuickOrderDraft((prev) => ({ ...prev, phone: sanitizePhoneInput(e.target.value) }));
                     }}
@@ -2371,15 +2001,18 @@ export default function KitchenPage() {
                 <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Customer name <span className="text-red-600">*</span>
                   <Input
-                    className="mt-1 h-9 text-sm"
+                    className={`mt-1 h-9 text-sm ${desktopLockedOrder ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : ""}`}
                     value={quickOrderDraft.customerName}
+                    readOnly={Boolean(desktopLockedOrder)}
                     onChange={(e) => {
+                      if (desktopLockedOrder) return;
                       if (lastConfirmedQuickOrder) setLastConfirmedQuickOrder(null);
                       setIsCustomerSelected(false);
                       setShowCustomerSuggestions(true);
                       setQuickOrderDraft((prev) => ({ ...prev, customerName: e.target.value }));
                     }}
                     onFocus={() => {
+                      if (desktopLockedOrder) return;
                       if (!isCustomerSelected && customerSuggestions.length > 0) {
                         setShowCustomerSuggestions(true);
                       }
@@ -2391,7 +2024,7 @@ export default function KitchenPage() {
                     required
                   />
                 </label>
-                {showCustomerSuggestions && !isCustomerSelected && (customerSearchLoading || customerSuggestions.length > 0) && (
+                {!desktopLockedOrder && showCustomerSuggestions && !isCustomerSelected && (customerSearchLoading || customerSuggestions.length > 0) && (
                   <div className="relative z-30">
                     <div className="absolute inset-x-0 top-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
                       {customerSearchLoading ? (
@@ -2567,7 +2200,11 @@ export default function KitchenPage() {
                       onClick={submitQuickOrderPreview}
                       disabled={editorSaving || !quickOrderDraftItemsDetailed.length}
                     >
-                      {editorSaving ? "Saving..." : "Confirm order"}
+                      {editorSaving
+                        ? "Saving..."
+                        : desktopLockedOrder
+                          ? "Add to bill"
+                          : "Confirm order"}
                     </Button>
                     <Button
                       type="button"
@@ -2595,11 +2232,11 @@ export default function KitchenPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <div className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                 {quickOrderGridItems.length} item{quickOrderGridItems.length === 1 ? "" : "s"}
               </div>
               {cigarettePrincipalBalance !== null && menuItems.some((item) => isCigaretteMenuItem(item, cafeInfo)) ? (
-                <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold tabular-nums text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold tabular-nums text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
                   INR {cigarettePrincipalBalance.toFixed(2)} balance
                 </div>
               ) : null}
@@ -2661,7 +2298,7 @@ export default function KitchenPage() {
                           </div>
                           <div className="mt-5 flex items-center justify-between gap-3">
                             <span className="text-xl font-black tabular-nums text-orange-700 dark:text-orange-400">Rs {Number(item.price || 0).toFixed(0)}</span>
-                            <span className="flex h-12 min-w-12 items-center justify-center rounded-full bg-orange-500 px-3 text-lg font-black text-white">{selectedQty ? `×${selectedQty}` : "+"}</span>
+                            <span className="flex h-12 min-w-12 items-center justify-center rounded-lg bg-orange-500 px-3 text-lg font-black text-white">{selectedQty ? `×${selectedQty}` : "+"}</span>
                           </div>
                         </button>
                       );
@@ -2684,7 +2321,7 @@ export default function KitchenPage() {
             aria-label={`${quickOrderCategoryModal} items`}
             onClick={(e) => { if (e.target === e.currentTarget) setQuickOrderCategoryModal(""); }}
           >
-            <div className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
               {/* Modal header */}
               <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 dark:border-slate-800/60">
                 <div className="min-w-0">
@@ -2699,7 +2336,7 @@ export default function KitchenPage() {
                 <button
                   type="button"
                   onClick={() => setQuickOrderCategoryModal("")}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
                   aria-label="Close"
                 >
                   <X className="h-5 w-5" />
@@ -2737,11 +2374,11 @@ export default function KitchenPage() {
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
                             {draftQty ? (
-                              <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-orange-800 dark:bg-orange-950/60 dark:text-orange-400">
+                              <span className="rounded-lg bg-orange-100 px-2.5 py-1 text-xs font-bold text-orange-800 dark:bg-orange-950/60 dark:text-orange-400">
                                 ×{draftQty}
                               </span>
                             ) : null}
-                            <span className="rounded-full bg-orange-500 px-3 py-1.5 text-xs font-black text-white shadow-sm">
+                            <span className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-black text-white shadow-sm">
                               Add
                             </span>
                           </div>
@@ -2800,7 +2437,7 @@ export default function KitchenPage() {
                     key={id}
                     type="button"
                     onClick={() => setSourceFilter(id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                       sourceFilter === id
                         ? "border-orange-400 bg-orange-50 text-orange-900 shadow-sm"
                         : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
@@ -2875,23 +2512,23 @@ export default function KitchenPage() {
         )}
 
         {walkInGroup ? (
-          <section className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-orange-50 p-4 shadow-sm sm:p-5">
+          <section className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-orange-50 p-4 shadow-sm sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-black uppercase tracking-[0.2em] text-amber-700">Walk-in orders</div>
                 <div className="mt-1 text-sm text-slate-600">Manual orders without a table number</div>
               </div>
-              <div className="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">{walkInGroup.orders.length + " active"}</div>
+              <div className="rounded-lg bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">{walkInGroup.orders.length + " active"}</div>
             </div>
             <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {walkInGroup.orders.map((order) => (
-                <button key={order._id} type="button" onClick={() => openTableOrders({ tableKey: "walk-in", tableNumber: 0, hasOrders: true })} className="rounded-2xl border border-amber-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md">
+                <button key={order._id} type="button" onClick={() => openTableOrders({ tableKey: "walk-in", tableNumber: 0, hasOrders: true })} className="rounded-xl border border-amber-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-lg font-black text-slate-950">{order.customerName || "Walk-in customer"}</div>
                       <div className="mt-1 text-xs font-semibold text-slate-500">{order.phone || "No phone number"}</div>
                     </div>
-                    <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-amber-900">Walk-in</span>
+                    <span className="shrink-0 rounded-md bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-amber-900">Walk-in</span>
                   </div>
                   <div className="mt-3 text-xs text-slate-600">{(Array.isArray(order.items) ? order.items : []).map((item) => item.name + " ×" + item.qty).join(" · ")}</div>
                   <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
@@ -3478,8 +3115,6 @@ export default function KitchenPage() {
               : "No active orders on the board yet."}
           </div>
         )}
-          </>
-        )}
         {selectedGroup ? (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-[2px]">
             <button
@@ -3488,12 +3123,12 @@ export default function KitchenPage() {
               className="absolute inset-0"
               onClick={() => setSelectedTableKey("")}
             />
-            <div className="relative z-10 max-h-[94vh] w-full max-w-5xl overflow-hidden rounded-2xl sm:rounded-[2rem] border border-slate-200/90 bg-gradient-to-br from-white via-orange-50/30 to-slate-50 shadow-[0_30px_90px_-30px_rgba(15,23,42,0.45)]">
+            <div className="relative z-10 max-h-[94vh] w-full max-w-5xl overflow-hidden rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-orange-50/30 to-slate-50 shadow-[0_30px_90px_-30px_rgba(15,23,42,0.45)]">
               <div className="border-b border-slate-200/90 bg-white/85 px-4 sm:px-5 py-4 sm:py-5 backdrop-blur-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-[0.28em] text-orange-700">
-                      Kitchen Order View
+                      KOT &amp; Billing
                     </div>
                     <div className="mt-1 text-2xl font-black tracking-tight text-slate-950">
                       {formatKitchenTableLabel(selectedGroup.tableNumber)}
@@ -3529,10 +3164,10 @@ export default function KitchenPage() {
                   </div>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <div className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-900">
+                  <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-900">
                     {selectedGroup.orders.length} active orders
                   </div>
-                  <div className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
                     {selectedGroup.phones.length
                       ? selectedGroup.phones
                           .map((phone) => formatKitchenPhone(phone))
@@ -3563,41 +3198,32 @@ export default function KitchenPage() {
                           : normalizedOrderStatus),
                     );
                     const nextStatusKey = statusSteps[activeStatusIndex + 1]?.key || "";
-                    const canPrintChefBill = o.source === "manual" ? !["paid", "rejected"].includes(normalizedOrderStatus) : [
-                      "accepted",
-                      "preparing",
-                      "baking",
-                      "ready",
-                      "served",
-                      "paid",
-                    ].includes(normalizedOrderStatus);
-                    const canPrintCustomerBill = o.source === "manual"
-                      ? !["paid", "rejected"].includes(normalizedOrderStatus)
-                      : ["served", "paid"].includes(normalizedOrderStatus);
+                    const canPrintChefBill = !["rejected"].includes(normalizedOrderStatus);
+                    const canPrintCustomerBill = !["rejected"].includes(normalizedOrderStatus);
                     const itemCount = (
                       Array.isArray(o.items) ? o.items : []
                     ).reduce((sum, item) => sum + Number(item?.qty || 0), 0);
                     return (
                       <div
                         key={o._id}
-                        className="overflow-hidden rounded-[1.25rem] border border-slate-200/90 bg-white shadow-[0_18px_45px_-32px_rgba(15,23,42,0.5)]"
+                        className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[0_18px_45px_-32px_rgba(15,23,42,0.5)]"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3 py-3">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <div className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-orange-900">
+                              <div className="rounded-md border border-orange-200 bg-orange-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-orange-900">
                                 Customer {index + 1}
                               </div>
                               <div className="text-[15px] font-black leading-tight text-slate-950">
                                 Order #{String(o._id).slice(-6)}
                               </div>
                               {o.source === "manual" && (
-                                <div className="rounded-full border border-amber-200 bg-amber-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-900">
+                                <div className="rounded-md border border-amber-200 bg-amber-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-900">
                                   Manual
                                 </div>
                               )}
                               <div
-                                className={`rounded-full border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide ${orderPalette.pillClassName || ""}`}
+                                className={`rounded-md border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide ${orderPalette.pillClassName || ""}`}
                                 style={orderPalette.pillStyle}
                               >
                                 {orderPalette.normalized || o.status}
@@ -3776,7 +3402,7 @@ export default function KitchenPage() {
                                 Tap the next step as the order moves
                               </div>
                             </div>
-                            <div className={o.source === "manual" ? "hidden" : "mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5"}>
+                            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
                               {statusSteps.map((step, stepIndex) => {
                                 const isCurrent = activeStatusIndex === stepIndex;
                                 const isComplete = activeStatusIndex > stepIndex;
@@ -3792,7 +3418,7 @@ export default function KitchenPage() {
                                     }`}
                                   >
                                     <span
-                                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] ${
+                                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] ${
                                         isCurrent
                                           ? "bg-orange-500 text-white"
                                           : isComplete
@@ -3809,9 +3435,9 @@ export default function KitchenPage() {
                             </div>
 
                             <div className="mb-2 px-1 text-[10px] font-extrabold uppercase tracking-[0.2em] text-slate-500">
-                              {o.source === "manual" ? "" : "Update status"}
+                              Update status
                             </div>
-                            <div className={o.source === "manual" ? "hidden" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -3861,11 +3487,6 @@ export default function KitchenPage() {
                               Order tools
                             </div>
                             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                              {o.source === "manual" && (
-                                <Button variant="outline" size="sm" className={kitchenActionButtonClass("served")} onClick={() => setStatus(o._id, "served")} disabled={loading || ["served", "paid", "rejected"].includes(normalizedOrderStatus)}>
-                                  Mark served
-                                </Button>
-                              )}
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -3881,7 +3502,7 @@ export default function KitchenPage() {
                                 size="sm"
                                 className={kitchenActionButtonClass("paid")}
                                 onClick={() => setStatus(o._id, "paid")}
-                                disabled={loading || (o.source === "manual" && normalizedOrderStatus !== "served")}
+                                disabled={loading || normalizedOrderStatus === "paid"}
                                 aria-label="Mark order as paid"
                               >
                                 Mark paid
@@ -3896,18 +3517,6 @@ export default function KitchenPage() {
                               >
                                 Reject
                               </Button>
-                              {canPrintChefBill && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className={kitchenActionButtonClass("print")}
-                                  onClick={() => printReceipt(o, "chef")}
-                                  disabled={loading}
-                                >
-                                  <Printer className="mr-1.5 h-3.5 w-3.5" />
-                                  KOT
-                                </Button>
-                              )}
                               {canPrintCustomerBill && (
                                 <Button
                                   variant="outline"
@@ -3917,7 +3526,31 @@ export default function KitchenPage() {
                                   disabled={loading}
                                 >
                                   <Printer className="mr-1.5 h-3.5 w-3.5" />
-                                  Print customer bill
+                                  Print Customer
+                                </Button>
+                              )}
+                              {canPrintChefBill && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className={kitchenActionButtonClass("print")}
+                                  onClick={() => printReceipt(o, "chef")}
+                                  disabled={loading}
+                                >
+                                  <Printer className="mr-1.5 h-3.5 w-3.5" />
+                                  Print KOT
+                                </Button>
+                              )}
+                              {canPrintChefBill && canPrintCustomerBill && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className={kitchenActionButtonClass("print")}
+                                  onClick={() => printReceipt(o, "both")}
+                                  disabled={loading}
+                                >
+                                  <Printer className="mr-1.5 h-3.5 w-3.5" />
+                                  Print Both
                                 </Button>
                               )}
                             </div>
@@ -3927,6 +3560,62 @@ export default function KitchenPage() {
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {!selectedGroup && emptyKotTableNumber ? (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[2px]">
+            <button
+              type="button"
+              aria-label="Close KOT modal"
+              className="absolute inset-0"
+              onClick={() => setEmptyKotTableNumber(null)}
+            />
+            <div className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-orange-700 dark:text-orange-400">
+                    KOT &amp; Billing
+                  </div>
+                  <div className="mt-1 text-2xl font-black text-slate-950 dark:text-slate-100">
+                    Table {emptyKotTableNumber}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEmptyKotTableNumber(null)}
+                  iconLeft={<X className="h-4 w-4" />}
+                >
+                  Close
+                </Button>
+              </div>
+              <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-5 text-center dark:border-slate-700 dark:bg-slate-950/50">
+                <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                  No active orders on Table {emptyKotTableNumber}
+                </div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Place an order for this table to view its KOT items and billing options.
+                </div>
+                <Button
+                  type="button"
+                  className="mt-4"
+                  onClick={() => {
+                    const tblNum = emptyKotTableNumber;
+                    setEmptyKotTableNumber(null);
+                    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                      setMobileOrderingTable(tblNum);
+                      setMobileOrderingStatus("free");
+                      setMobileOrderingOpen(true);
+                    } else {
+                      setQuickOrderDraft((prev) => ({ ...prev, tableNumber: String(tblNum) }));
+                    }
+                  }}
+                >
+                  + Add Items
+                </Button>
               </div>
             </div>
           </div>
@@ -4037,7 +3726,7 @@ export default function KitchenPage() {
                         adjust quantities.
                       </div>
                     </div>
-                    <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
                       {draftItemsDetailed.length} item
                       {draftItemsDetailed.length === 1 ? "" : "s"} selected
                     </div>
@@ -4100,7 +3789,7 @@ export default function KitchenPage() {
                                   ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center justify-between gap-2 sm:block sm:text-right">
-                                  <div className="rounded-full bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">
+                                  <div className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">
                                     + Add
                                   </div>
                                   {existingLine ? (
@@ -4338,10 +4027,77 @@ export default function KitchenPage() {
         pendingOrder={mobilePrintOrder}
         pendingBillType={mobilePrintBillType}
         cafeInfo={cafeInfo}
-        onDirectPrintBrowser={(order, billType) => {
-          printReceiptBrowser(order, billType);
-        }}
+        onDirectPrintBrowser={(order, billType) => printReceiptBrowser(order, billType)}
+        onPrintComplete={(order) => maybeOpenPostPrintPrompt(order)}
       />
+
+      {postPrintPromptOrder ? (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="post-print-payment-title"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-orange-700 dark:text-orange-400">
+                  Print Completed
+                </div>
+                <h2
+                  id="post-print-payment-title"
+                  className="mt-1 text-lg font-black text-slate-950 dark:text-slate-100"
+                >
+                  Confirm Payment Status
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPostPrintPromptOrder(null)}
+                aria-label="Close payment prompt"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              {formatKitchenTableLabel(postPrintPromptOrder.tableNumber)} •{" "}
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {postPrintPromptOrder.customerName || "Guest"}
+              </span>{" "}
+              •{" "}
+              <span className="font-black text-slate-950 dark:text-white">
+                ₹{Number(postPrintPromptOrder.totalAmount || postPrintPromptOrder.subtotalAmount || 0).toFixed(0)}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Mark as paid to unreserve this table, or keep it unpaid to leave the table reserved.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={loading}
+                onClick={() => setPostPrintPromptOrder(null)}
+              >
+                Mark as Unpaid
+              </Button>
+              <Button
+                type="button"
+                disabled={loading}
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+                onClick={async () => {
+                  const targetOrder = postPrintPromptOrder;
+                  setPostPrintPromptOrder(null);
+                  await setStatus(targetOrder._id, "paid");
+                }}
+              >
+                Mark as Paid
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </StaffShell>
   );
 }

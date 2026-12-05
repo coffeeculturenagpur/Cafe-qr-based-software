@@ -90,6 +90,7 @@ const orderSchema = new mongoose.Schema(
 
 orderSchema.index({ cafeId: 1, createdAt: -1 });
 orderSchema.index({ cafeId: 1, orderType: 1, status: 1, createdAt: -1 });
+orderSchema.index({ cafeId: 1, tableNumber: 1, status: 1, createdAt: 1 });
 orderSchema.index({ cafeId: 1, tableNumber: 1, visitId: 1 });
 orderSchema.index({ cafeId: 1, tableNumber: 1, sessionId: 1 });
 orderSchema.index({ cafeId: 1, tableNumber: 1, customerId: 1 });

@@ -27,6 +27,8 @@ const cloudBase = cloudName
   ? `https://res.cloudinary.com/${cloudName}/image/upload`
   : "https://res.cloudinary.com/demo/image/upload";
 const demoCloudBase = "https://res.cloudinary.com/demo/image/upload";
+const COFFEE_CULTURE_LOGO_URL =
+  "https://res.cloudinary.com/dntriillu/image/upload/v1774336344/qrdine/yvql2hnvn9zbnbd3pkva.jpg";
 
 const buildImage = (publicId, transforms = "f_auto,q_auto") =>
   `${publicId.startsWith("samples/") ? demoCloudBase : cloudBase}/${transforms}/${publicId}`;
@@ -210,7 +212,7 @@ export default function Home() {
           <a href="/" className="flex items-center gap-3">
             <span className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-lg ring-1 ring-stone-200">
               <Image
-                src="https://res.cloudinary.com/dntriillu/image/upload/v1774336344/qrdine/yvql2hnvn9zbnbd3pkva.jpg"
+                src={COFFEE_CULTURE_LOGO_URL}
                 alt="Coffee Culture logo"
                 fill
                 className="object-cover"
@@ -368,6 +370,7 @@ export default function Home() {
                     src="/cc_hero.webp"
                     alt="Coffee Culture hero"
                     fill
+                    sizes="(max-width: 1024px) 100vw, 45vw"
                     className="object-cover opacity-95"
                     priority
                   />
@@ -376,7 +379,7 @@ export default function Home() {
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-amber-200/90">
                     <span className="relative h-7 w-7 overflow-hidden rounded-full ring-1 ring-white/50">
                       <Image
-                        src="https://res.cloudinary.com/cafe-restaurants/image/upload/v1774080951/qrdine/godexhv2hm06cm1epkqo.jpg"
+                        src={COFFEE_CULTURE_LOGO_URL}
                         alt="Coffee Culture logo"
                         fill
                         className="object-cover"
@@ -426,6 +429,7 @@ export default function Home() {
                       src={image.src}
                       alt={image.alt}
                       fill
+                      sizes="(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 33vw"
                       className="object-cover transition duration-500 group-hover:scale-105"
                     />
                   </div>
@@ -450,6 +454,7 @@ export default function Home() {
                   src="/cc_atmosphere.webp"
                   alt="Coffee Culture atmosphere"
                   fill
+                  sizes="(max-width: 768px) 100vw, 768px"
                   className="object-cover"
                 />
               </div>
@@ -495,7 +500,13 @@ export default function Home() {
                   className="group relative min-w-[260px] snap-start overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-lg"
                 >
                   <div className="relative h-64 w-full">
-                    <Image src={item.image} alt={item.name} fill className="object-cover transition duration-500 group-hover:scale-105" />
+                    <Image
+                      src={item.image}
+                      alt={item.name}
+                      fill
+                      sizes="(max-width: 640px) 80vw, 300px"
+                      className="object-cover transition duration-500 group-hover:scale-105"
+                    />
                   </div>
                   <div className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-amber-800">
                     {item.tag}
@@ -551,7 +562,13 @@ export default function Home() {
               <div className="grid grid-cols-2 gap-4">
                 {communityReviewShots.map((shot, index) => (
                   <div key={`${shot}-${index}`} className="relative aspect-square overflow-hidden rounded-2xl border border-stone-200">
-                    <Image src={shot} alt="Coffee Culture moment" fill className="object-cover" />
+                    <Image
+                      src={shot}
+                      alt="Coffee Culture moment"
+                      fill
+                      sizes="(max-width: 1024px) 50vw, 22vw"
+                      className="object-cover"
+                    />
                     <div className="absolute inset-0 bg-gradient-to-br from-transparent to-stone-900/20" />
                   </div>
                 ))}
@@ -599,6 +616,7 @@ export default function Home() {
                     src="/cc.webp"
                     alt="Coffee Culture interior"
                     fill
+                    sizes="(max-width: 1024px) 100vw, 50vw"
                     className="object-cover opacity-90"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-stone-900/80 to-transparent" />
@@ -620,7 +638,7 @@ export default function Home() {
             <div className="flex items-center gap-2 text-stone-800">
               <span className="relative h-7 w-7 overflow-hidden rounded-xl ring-1 ring-stone-200">
                 <Image
-                  src="https://res.cloudinary.com/cafe-restaurants/image/upload/v1774080951/qrdine/godexhv2hm06cm1epkqo.jpg"
+                  src={COFFEE_CULTURE_LOGO_URL}
                   alt="Coffee Culture logo"
                   fill
                   className="object-cover"

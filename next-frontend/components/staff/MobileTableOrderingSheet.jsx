@@ -57,25 +57,27 @@ export function MobileTableOrderingSheet({
   const [showExistingOrders, setShowExistingOrders] = useState(false);
 
   const cafeId = cafeInfo?._id ? String(cafeInfo._id) : "";
+  const activeSessionOrder = existingOrders.length > 0 ? existingOrders[0] : null;
+  const isTableSessionLocked = Boolean(activeSessionOrder);
 
-  // Reset form when table opens
+  // Reset form when table opens (or pre-fill locked session customer if occupied)
   useEffect(() => {
     if (isOpen) {
       setQuantities({});
-      setCustomerName("");
-      setPhone("");
+      setCustomerName(activeSessionOrder?.customerName || "");
+      setPhone(activeSessionOrder?.phone || "");
       setNotes("");
       setSelectedCategory("All");
       setSearchQuery("");
       setExpandedCategory(null);
       setCustomerSuggestions([]);
       setShowCustomerSuggestions(false);
-      setIsCustomerSelected(false);
+      setIsCustomerSelected(Boolean(activeSessionOrder));
       setErrorMsg("");
       setConfirmedOrder(null);
       setShowExistingOrders(true);
     }
-  }, [isOpen, tableNumber]);
+  }, [isOpen, tableNumber, activeSessionOrder?._id]);
 
   // Lock body scroll while open on mobile
   useEffect(() => {
@@ -300,7 +302,7 @@ export function MobileTableOrderingSheet({
       aria-modal="true"
       aria-labelledby="mobile-order-sheet-title"
     >
-      <div className="flex h-full w-full flex-col bg-slate-50 dark:bg-slate-950 sm:mx-auto sm:max-w-md sm:rounded-t-3xl">
+      <div className="flex h-full w-full flex-col bg-slate-50 dark:bg-slate-950 sm:mx-auto sm:max-w-md sm:rounded-t-xl">
         {/* ── Top Header Bar ── */}
         <header className="sticky top-0 z-20 shrink-0 border-b border-slate-200/90 bg-white/95 px-4 py-3 shadow-xs backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex items-center justify-between gap-3">
@@ -315,7 +317,7 @@ export function MobileTableOrderingSheet({
                 >
                   Table {tableNumber}
                 </h1>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   {tableStatus || "Free"}
                 </span>
               </div>
@@ -335,7 +337,7 @@ export function MobileTableOrderingSheet({
                       setShowExistingOrders((prev) => !prev);
                     }
                   }}
-                  className="flex items-center gap-1 rounded-full border border-orange-300 bg-orange-100 hover:bg-orange-200 px-2.5 py-1 text-xs font-bold text-orange-900 transition dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
+                  className="flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-100 hover:bg-orange-200 px-2.5 py-1 text-xs font-bold text-orange-900 transition dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
                   title="Click to view & update order status"
                 >
                   <span>{existingOrders.length} active</span>
@@ -345,7 +347,7 @@ export function MobileTableOrderingSheet({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
                 aria-label="Close food ordering interface"
               >
                 <X className="h-5 w-5" />
@@ -355,13 +357,13 @@ export function MobileTableOrderingSheet({
 
           {/* Existing orders preview if toggled */}
           {showExistingOrders && existingOrders.length > 0 && (
-            <div className="mt-3 overflow-hidden rounded-2xl border border-orange-200 bg-gradient-to-b from-orange-50/95 to-orange-100/40 p-3 text-xs text-slate-800 dark:border-orange-900/60 dark:from-orange-950/50 dark:to-slate-900 dark:text-slate-200">
+            <div className="mt-3 overflow-hidden rounded-xl border border-orange-200 bg-gradient-to-b from-orange-50/95 to-orange-100/40 p-3 text-xs text-slate-800 dark:border-orange-900/60 dark:from-orange-950/50 dark:to-slate-900 dark:text-slate-200">
               <div className="flex items-center justify-between pb-2 border-b border-orange-200/80 dark:border-orange-900/40">
                 <div className="flex items-center gap-1.5">
                   <span className="font-black text-orange-950 dark:text-orange-200">
                     Active orders for Table {tableNumber}:
                   </span>
-                  <span className="rounded-full bg-orange-200/80 px-2 py-0.5 text-[10px] font-extrabold text-orange-900 dark:bg-orange-900/60 dark:text-orange-200">
+                  <span className="rounded-md bg-orange-200/80 px-2 py-0.5 text-[10px] font-extrabold text-orange-900 dark:bg-orange-900/60 dark:text-orange-200">
                     {existingOrders.length}
                   </span>
                 </div>
@@ -399,11 +401,11 @@ export function MobileTableOrderingSheet({
                               #{String(o._id).slice(-6).toUpperCase()}
                             </span>
                             {isManual ? (
-                              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                                 Manual
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-extrabold text-sky-900 dark:bg-sky-950 dark:text-sky-200">
+                              <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-100 px-1.5 py-0.5 text-[9px] font-extrabold text-sky-900 dark:bg-sky-950 dark:text-sky-200">
                                 <QrCode className="h-2.5 w-2.5" /> QR Order
                               </span>
                             )}
@@ -415,7 +417,7 @@ export function MobileTableOrderingSheet({
 
                         <div className="flex flex-col items-end shrink-0">
                           <div
-                            className={`rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${palette.pillClassName || ""}`}
+                            className={`rounded-md border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${palette.pillClassName || ""}`}
                             style={palette.pillStyle}
                           >
                             {palette.normalized || o.status}
@@ -606,7 +608,7 @@ export function MobileTableOrderingSheet({
                           {cat.name}
                         </span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
                             isExpanded
                               ? "bg-white/25 text-white"
                               : "bg-orange-100/80 text-orange-900 dark:bg-orange-950/60 dark:text-orange-300"
@@ -616,7 +618,7 @@ export function MobileTableOrderingSheet({
                         </span>
                         {orderedInCat > 0 && (
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-black shadow-xs ${
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-black shadow-xs ${
                               isExpanded
                                 ? "bg-white text-orange-950"
                                 : "bg-orange-600 text-white"
@@ -714,10 +716,12 @@ export function MobileTableOrderingSheet({
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-black">
-                    Order #{String(confirmedOrder._id || "").slice(-6).toUpperCase()} Confirmed!
+                    {confirmedOrder.mergedIntoExisting
+                      ? `Added to Order #${String(confirmedOrder._id || "").slice(-6).toUpperCase()}!`
+                      : `Order #${String(confirmedOrder._id || "").slice(-6).toUpperCase()} Confirmed!`}
                   </div>
                   <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                    Table {tableNumber} • {totalQuantity} items • ₹{totalAmount.toFixed(0)}
+                    Table {tableNumber} • Bill Total: ₹{Number(confirmedOrder.totalAmount || totalAmount).toFixed(0)}
                   </div>
                 </div>
               </div>
@@ -788,17 +792,25 @@ export function MobileTableOrderingSheet({
                 )}
               </div>
 
+              {isTableSessionLocked && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                  Reserved for <strong>{activeSessionOrder?.customerName || "current guest"}</strong> — additional items will be added to their active bill until paid.
+                </div>
+              )}
+
               {/* Input entries: Customer name (autofill) & Phone no (optional) */}
               <div className="grid grid-cols-2 gap-2">
                 <div className="relative">
                   <Input
                     value={customerName}
                     onChange={(e) => {
+                      if (isTableSessionLocked) return;
                       setIsCustomerSelected(false);
                       setShowCustomerSuggestions(true);
                       setCustomerName(e.target.value);
                     }}
                     onFocus={() => {
+                      if (isTableSessionLocked) return;
                       if (!isCustomerSelected && customerSuggestions.length > 0) {
                         setShowCustomerSuggestions(true);
                       }
@@ -806,12 +818,13 @@ export function MobileTableOrderingSheet({
                     onBlur={() => {
                       setTimeout(() => setShowCustomerSuggestions(false), 200);
                     }}
+                    readOnly={isTableSessionLocked}
                     placeholder="Customer name *"
                     required
-                    className="h-10 text-xs font-semibold"
+                    className={`h-10 text-xs font-semibold ${isTableSessionLocked ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : ""}`}
                   />
                   {/* Customer Autofill Suggestions */}
-                  {showCustomerSuggestions && !isCustomerSelected && (customerSearchLoading || customerSuggestions.length > 0) && (
+                  {!isTableSessionLocked && showCustomerSuggestions && !isCustomerSelected && (customerSearchLoading || customerSuggestions.length > 0) && (
                     <div className="absolute inset-x-0 bottom-full z-50 mb-1 max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
                       {customerSearchLoading ? (
                         <div className="px-3 py-2 text-[11px] text-slate-400">
@@ -850,9 +863,13 @@ export function MobileTableOrderingSheet({
                     pattern="[0-9]*"
                     maxLength={10}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+                    readOnly={isTableSessionLocked}
+                    onChange={(e) => {
+                      if (isTableSessionLocked) return;
+                      setPhone(e.target.value.replace(/\D/g, ""));
+                    }}
                     placeholder="Phone no. (optional)"
-                    className="h-10 text-xs font-semibold"
+                    className={`h-10 text-xs font-semibold ${isTableSessionLocked ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : ""}`}
                   />
                 </div>
               </div>
@@ -866,7 +883,9 @@ export function MobileTableOrderingSheet({
               >
                 {submitting
                   ? "Placing Order..."
-                  : `Confirm & Place Order (₹${totalAmount.toFixed(0)})`}
+                  : isTableSessionLocked
+                    ? `Add to Table ${tableNumber} Bill (+₹${totalAmount.toFixed(0)})`
+                    : `Confirm & Place Order (₹${totalAmount.toFixed(0)})`}
               </Button>
             </div>
           )}

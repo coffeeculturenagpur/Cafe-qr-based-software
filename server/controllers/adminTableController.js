@@ -1,4 +1,4 @@
-﻿const mongoose = require("mongoose");
+const mongoose = require("mongoose");
 const Cafe = require("../models/Cafe");
 const Table = require("../models/Table");
 const { signTableToken } = require("../utils/tableToken");
@@ -46,6 +46,7 @@ exports.createTable = async (req, res) => {
     if (existing) {
       if (!existing.isActive) {
         existing.isActive = true;
+        existing.status = "free";
         await existing.save();
         return res.status(201).json(existing);
       }
@@ -109,7 +110,7 @@ exports.generateTables = async (req, res) => {
     if (toReactivate.length > 0) {
       await Table.updateMany(
         { cafeId, tableNumber: { $in: toReactivate } },
-        { $set: { isActive: true } }
+        { $set: { isActive: true, status: "free" } }
       );
     }
 

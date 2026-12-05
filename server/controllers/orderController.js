@@ -24,14 +24,10 @@ const {
   isCigaretteMenuItem,
   assertItemsMatchOrderType,
 } = require("../utils/cigarettes");
-
-function businessDayStartLocal({ startHour = 1 } = {}) {
-  const now = new Date();
-  const start = new Date(now);
-  start.setHours(Number(startHour) || 0, 0, 0, 0);
-  if (now.getTime() < start.getTime()) start.setDate(start.getDate() - 1);
-  return start;
-}
+const {
+  getLastDailyResetAt,
+  getTableSessionCutoff,
+} = require("../services/tableResetService");
 
 function normalizePaymentMode(value, fallback = "cash") {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -42,7 +38,7 @@ function normalizePaymentMode(value, fallback = "cash") {
   return paymentValue;
 }
 
-async function validateTableNumberForCafe(tableNumber, cafe) {
+async function findTableForCafe(tableNumber, cafe) {
   const parsed = Number(tableNumber);
   if (!Number.isInteger(parsed) || parsed < 1) {
     const error = new Error("tableNumber must be a whole number starting at 1");
@@ -54,12 +50,19 @@ async function validateTableNumberForCafe(tableNumber, cafe) {
     cafeId: cafe?._id,
     tableNumber: parsed,
     isActive: true,
-  }).lean();
+  })
+    .select("tableNumber status sessionResetAt isActive")
+    .lean();
   if (!table) {
     const error = new Error("tableNumber does not refer to an active table");
     error.status = 400;
     throw error;
   }
+  return { tableNumber: parsed, table };
+}
+
+async function validateTableNumberForCafe(tableNumber, cafe) {
+  const { tableNumber: parsed } = await findTableForCafe(tableNumber, cafe);
   return parsed;
 }
 
@@ -144,16 +147,15 @@ async function resolveOrderItems(cafeId, items, { allowUnavailable = false } = {
 }
 
 async function buildResolvedOrderPayload(cafeId, items, { allowUnavailable = false } = {}) {
-  const cafe = await Cafe.findById(cafeId).lean();
+  const [cafe, { resolvedItems, lineSubtotal, menuMap }] = await Promise.all([
+    Cafe.findById(cafeId).lean(),
+    resolveOrderItems(cafeId, items, { allowUnavailable }),
+  ]);
   if (!cafe) {
     const error = new Error("Cafe not found");
     error.status = 404;
     throw error;
   }
-
-  const { resolvedItems, lineSubtotal, menuMap } = await resolveOrderItems(cafeId, items, {
-    allowUnavailable,
-  });
   const { subtotalAmount, discountAmount, taxAmount, totalAmount } = computeOrderTotals(cafe, lineSubtotal);
   const principalAmount = resolvedItems.reduce((sum, item) => sum + Number(item.principalPerPiece || 0) * Number(item.qty || 0), 0);
   const profitAmount = resolvedItems.reduce((sum, item) => sum + Number(item.profitPerPiece || 0) * Number(item.qty || 0), 0);
@@ -201,6 +203,9 @@ function mergeOrderItems(existingItems, incomingItems) {
       menuItemId: item?.menuItemId || null,
       name: item?.name,
       price: Number(item?.price || 0),
+      costPrice: Number(item?.costPrice || 0),
+      principalPerPiece: Number(item?.principalPerPiece || 0),
+      profitPerPiece: Number(item?.profitPerPiece || 0),
       qty,
     };
     merged.push(normalized);
@@ -295,6 +300,165 @@ function applyOrderStatusTiming(update, previousOrder = null) {
   return update;
 }
 
+const FOOD_ORDER_TYPE_FILTER = [
+  { orderType: "food" },
+  { orderType: { $exists: false } },
+  { orderType: null },
+];
+
+async function getEffectiveTableSessionCutoff(cafeId, tableNumber, tableDoc = null) {
+  if (tableDoc) {
+    return getTableSessionCutoff(tableDoc);
+  }
+  const num = Number(tableNumber);
+  if (!cafeId || !Number.isFinite(num) || num < 1) {
+    return getLastDailyResetAt();
+  }
+  const table = await Table.findOne({ cafeId, tableNumber: num, isActive: true })
+    .select("sessionResetAt")
+    .lean();
+  return getTableSessionCutoff(table);
+}
+
+async function findActiveTableFoodOrder(cafeId, tableNumber, { tableDoc = null } = {}) {
+  if (!cafeId || !tableNumber) return null;
+  const cutoff = await getEffectiveTableSessionCutoff(cafeId, tableNumber, tableDoc);
+  return Order.findOne({
+    cafeId,
+    tableNumber: Number(tableNumber),
+    status: { $nin: ["paid", "rejected"] },
+    createdAt: { $gte: cutoff },
+    $or: FOOD_ORDER_TYPE_FILTER,
+  }).sort({ createdAt: 1 });
+}
+
+function isSameCustomerForTableOrder(
+  existingOrder,
+  { phone = "", customerName = "", customerId = null, sessionId = "", visitId = "" } = {}
+) {
+  if (!existingOrder) return true;
+
+  const existingPhone = normalizePhone(existingOrder.phone || "");
+  const incomingPhone = normalizePhone(phone || "");
+  if (existingPhone && incomingPhone) {
+    return existingPhone === incomingPhone;
+  }
+
+  if (customerId && existingOrder.customerId && String(customerId) === String(existingOrder.customerId)) {
+    return true;
+  }
+
+  const existingName = String(existingOrder.customerName || "").trim().toLowerCase();
+  const incomingName = String(customerName || "").trim().toLowerCase();
+
+  if (existingPhone && !incomingPhone) {
+    return Boolean(existingName && incomingName && existingName === incomingName);
+  }
+
+  if (!existingPhone && incomingPhone) {
+    if (existingName && incomingName) return existingName === incomingName;
+    if (sessionId && existingOrder.sessionId && sessionId === existingOrder.sessionId) return true;
+    if (visitId && existingOrder.visitId && visitId === existingOrder.visitId) return true;
+    return false;
+  }
+
+  if (existingName && incomingName) {
+    return existingName === incomingName;
+  }
+
+  if (sessionId && existingOrder.sessionId && sessionId === existingOrder.sessionId) return true;
+  if (visitId && existingOrder.visitId && visitId === existingOrder.visitId) return true;
+  return false;
+}
+
+async function syncTableStatusFromActiveOrders(cafeId, tableNumber, { tableDoc = null } = {}) {
+  const num = Number(tableNumber);
+  if (!cafeId || !Number.isFinite(num) || num < 1) return;
+  const cutoff = await getEffectiveTableSessionCutoff(cafeId, num, tableDoc);
+  const hasActive = await Order.exists({
+    cafeId,
+    tableNumber: num,
+    status: { $nin: ["paid", "rejected"] },
+    createdAt: { $gte: cutoff },
+    $or: FOOD_ORDER_TYPE_FILTER,
+  });
+  await Table.findOneAndUpdate(
+    { cafeId, tableNumber: num },
+    { $set: { status: hasActive ? "reserved" : "free" } }
+  );
+}
+
+async function consolidateIntoActiveOrder({
+  activeOrder,
+  cafe,
+  resolvedItems,
+  notes = "",
+  paymentMode,
+  customerName,
+  phone,
+  customerId,
+  visitId,
+  sessionId,
+  source,
+  nextStatus,
+}) {
+  const mergedItems = mergeOrderItems(activeOrder.items, resolvedItems);
+  const {
+    subtotalAmount,
+    discountAmount,
+    taxAmount,
+    totalAmount,
+  } = computeOrderTotals(cafe, sumOrderLineSubtotal(mergedItems));
+
+  const principalAmount = mergedItems.reduce(
+    (sum, item) => sum + Number(item.principalPerPiece || item.costPrice || 0) * Number(item.qty || 0),
+    0
+  );
+  const profitAmount = mergedItems.reduce(
+    (sum, item) =>
+      sum +
+      Number(item.profitPerPiece ?? (Number(item.price || 0) - Number(item.costPrice || 0))) *
+        Number(item.qty || 0),
+    0
+  );
+
+  if (visitId) activeOrder.visitId = visitId;
+  if (sessionId) activeOrder.sessionId = sessionId;
+  if (customerId) activeOrder.customerId = customerId;
+  if (customerName && !activeOrder.customerName) activeOrder.customerName = customerName;
+  if (phone && !activeOrder.phone) activeOrder.phone = phone;
+  activeOrder.notes = mergeOrderNotes(activeOrder.notes, notes);
+  activeOrder.items = mergedItems;
+  activeOrder.subtotalAmount = subtotalAmount;
+  activeOrder.discountAmount = discountAmount;
+  activeOrder.taxAmount = taxAmount;
+  activeOrder.totalAmount = totalAmount;
+  activeOrder.principalAmount = Number(principalAmount.toFixed(2));
+  activeOrder.profitAmount = Number(profitAmount.toFixed(2));
+  if (paymentMode) activeOrder.paymentMode = paymentMode;
+  if (source) activeOrder.source = source;
+
+  const currentStatus = String(activeOrder.status || "").toLowerCase();
+  if (source === "qr") {
+    activeOrder.status = "pending";
+    activeOrder.acceptedAt = null;
+    activeOrder.servedAt = null;
+    activeOrder.acceptToServeMs = null;
+    activeOrder.paidAt = null;
+  } else if (["ready", "served"].includes(currentStatus)) {
+    const targetStatus = nextStatus || "pending";
+    activeOrder.status = targetStatus;
+    if (targetStatus === "pending") {
+      activeOrder.acceptedAt = null;
+    }
+    activeOrder.servedAt = null;
+    activeOrder.acceptToServeMs = null;
+    activeOrder.paidAt = null;
+  }
+
+  return activeOrder.save();
+}
+
 async function findActiveOrderForMerge({
   cafeId,
   tableNumber,
@@ -302,23 +466,26 @@ async function findActiveOrderForMerge({
   customerId,
   visitId,
   orderType = "food",
+  tableDoc = null,
 }) {
   const ownership = buildCustomerOrderOwnershipQuery({ sessionId, customerId, visitId });
   if (ownership.length === 0) return null;
 
   const kind = String(orderType || "food").toLowerCase() === "cigarette" ? "cigarette" : "food";
+  const cutoff = await getEffectiveTableSessionCutoff(cafeId, tableNumber, tableDoc);
 
   return Order.findOne({
     cafeId,
     tableNumber: Number(tableNumber),
     status: { $nin: ["paid", "rejected"] },
+    createdAt: { $gte: cutoff },
     $or: ownership,
     $and: [
       {
         $or:
           kind === "cigarette"
             ? [{ orderType: "cigarette" }]
-            : [{ orderType: "food" }, { orderType: { $exists: false } }, { orderType: null }],
+            : FOOD_ORDER_TYPE_FILTER,
       },
     ],
   }).sort({ createdAt: 1 });
@@ -380,8 +547,11 @@ exports.createOrder = async (req, res) => {
       }
     }
     let parsedTableNumber;
+    let tableDoc = null;
     try {
-      parsedTableNumber = await validateTableNumberForCafe(tableNumber, cafe);
+      const validated = await findTableForCafe(tableNumber, cafe);
+      parsedTableNumber = validated.tableNumber;
+      tableDoc = validated.table;
     } catch (error) {
       return res.status(error.status || 400).json({ message: error.message });
     }
@@ -399,14 +569,20 @@ exports.createOrder = async (req, res) => {
     }
     const normalizedPhone = normalizePhone(rawPhone);
     const sessionId = req.sessionId || "";
-    const linkedCustomer = await upsertCustomerFromOrder({
-      phone: normalizedPhone,
-      name: customerName,
-      tableNumber: parsedTableNumber,
-      cafeId,
-    });
-
-    const { resolvedItems, lineSubtotal, menuMap } = await resolveOrderItems(cafeId, items);
+    const [
+      linkedCustomer,
+      { resolvedItems, lineSubtotal, menuMap },
+      tableActiveOrder,
+    ] = await Promise.all([
+      upsertCustomerFromOrder({
+        phone: normalizedPhone,
+        name: customerName,
+        tableNumber: parsedTableNumber,
+        cafeId,
+      }),
+      resolveOrderItems(cafeId, items),
+      findActiveTableFoodOrder(cafeId, parsedTableNumber, { tableDoc }),
+    ]);
     const cigaretteCategorySet = buildCigaretteCategorySet(cafe);
     const hasCigaretteItem = resolvedItems.some((item) => {
       const menuDoc = menuMap.get(String(item.menuItemId));
@@ -420,47 +596,51 @@ exports.createOrder = async (req, res) => {
     }
 
     const paymentValue = normalizePaymentMode(paymentMode, "cash");
-    const activeOrder = await findActiveOrderForMerge({
-      cafeId,
-      tableNumber: parsedTableNumber,
-      sessionId,
-      customerId: linkedCustomer?._id || null,
-      visitId: visit,
-      orderType: "food",
-    });
+    const activeOrder =
+      tableActiveOrder ||
+      (await findActiveOrderForMerge({
+        cafeId,
+        tableNumber: parsedTableNumber,
+        sessionId,
+        customerId: linkedCustomer?._id || null,
+        visitId: visit,
+        orderType: "food",
+        tableDoc,
+      }));
+
+    if (
+      activeOrder &&
+      !isSameCustomerForTableOrder(activeOrder, {
+        phone: normalizedPhone,
+        customerName,
+        customerId: linkedCustomer?._id || null,
+        sessionId,
+        visitId: visit,
+      })
+    ) {
+      return res.status(409).json({
+        message: `Table ${parsedTableNumber} is currently reserved until the active bill is paid.`,
+      });
+    }
 
     let order;
     let responseStatus = 201;
     let emittedEvent = "NEW_ORDER";
 
     if (activeOrder) {
-      const mergedItems = mergeOrderItems(activeOrder.items, resolvedItems);
-      const {
-        subtotalAmount,
-        discountAmount,
-        taxAmount,
-        totalAmount,
-      } = computeOrderTotals(cafe, sumOrderLineSubtotal(mergedItems));
-
-      activeOrder.visitId = visit;
-      activeOrder.sessionId = sessionId;
-      activeOrder.customerId = linkedCustomer?._id || activeOrder.customerId || null;
-      activeOrder.customerName = customerName;
-      activeOrder.phone = normalizedPhone;
-      activeOrder.notes = mergeOrderNotes(activeOrder.notes, notes);
-      activeOrder.items = mergedItems;
-      activeOrder.subtotalAmount = subtotalAmount;
-      activeOrder.discountAmount = discountAmount;
-      activeOrder.taxAmount = taxAmount;
-      activeOrder.totalAmount = totalAmount;
-      activeOrder.paymentMode = paymentValue;
-      activeOrder.source = "qr";
-      activeOrder.status = "pending";
-      activeOrder.acceptedAt = null;
-      activeOrder.servedAt = null;
-      activeOrder.acceptToServeMs = null;
-      activeOrder.paidAt = null;
-      order = await activeOrder.save();
+      order = await consolidateIntoActiveOrder({
+        activeOrder,
+        cafe,
+        resolvedItems,
+        notes,
+        paymentMode: paymentValue,
+        customerName,
+        phone: normalizedPhone,
+        customerId: linkedCustomer?._id || activeOrder.customerId || null,
+        visitId: visit,
+        sessionId,
+        source: "qr",
+      });
       responseStatus = 200;
       emittedEvent = "ORDER_UPDATED";
     } else {
@@ -486,10 +666,7 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    await Table.findOneAndUpdate(
-      { cafeId, tableNumber: parsedTableNumber },
-      { $set: { status: "reserved" } }
-    );
+    await syncTableStatusFromActiveOrders(cafeId, parsedTableNumber, { tableDoc });
 
     const responseOrder = typeof order?.toObject === "function" ? order.toObject() : order;
     const responsePayload = {
@@ -564,9 +741,8 @@ exports.listOrdersByCafe = async (req, res) => {
         q.createdAt = dateRange;
       }
     } else if (scope === "kitchen_live") {
-      // Server-time based "business day" filter for the kitchen dashboard.
-      // Keeps the UI independent of device/system time.
-      q.createdAt = { $gte: businessDayStartLocal({ startHour: 1 }) };
+      // Align kitchen dashboard live window with the daily 7:00 AM reset cycle.
+      q.createdAt = { $gte: getLastDailyResetAt() };
     }
 
     if (minTotal !== undefined && minTotal !== "" && !Number.isNaN(Number(minTotal))) {
@@ -620,7 +796,23 @@ exports.listOrdersByCafe = async (req, res) => {
     }
 
     const orders = await Order.find(q).sort({ createdAt: -1 }).lean();
-    const normalizedOrders = orders.map((order) => {
+    let visibleOrders = orders;
+    if (scope === "kitchen_live" && !from && !to && orders.length > 0) {
+      const tables = await Table.find({ cafeId, isActive: true })
+        .select("tableNumber sessionResetAt")
+        .lean();
+      const cutoffByTable = new Map(
+        tables.map((t) => [Number(t.tableNumber), getTableSessionCutoff(t)])
+      );
+      visibleOrders = orders.filter((order) => {
+        const tableNum = Number(order?.tableNumber);
+        if (!tableNum) return true;
+        const cutoff = cutoffByTable.get(tableNum);
+        if (!cutoff) return true;
+        return new Date(order.createdAt).getTime() >= cutoff.getTime();
+      });
+    }
+    const normalizedOrders = visibleOrders.map((order) => {
       if (String(order?.orderType || "").toLowerCase() !== "cigarette") return order;
       const items = (order.items || []).map((item) => ({
         ...item,
@@ -795,16 +987,23 @@ exports.createStaffOrder = async (req, res) => {
       return res.status(400).json({ message: "Invalid status for manual order" });
     }
 
-    const { cafe, resolvedItems, menuMap, cigaretteCategorySet, subtotalAmount, discountAmount, taxAmount, totalAmount, principalAmount, profitAmount } =
-      await buildResolvedOrderPayload(cafeId, req.body?.items, { allowUnavailable: true });
-
-    if (tableNumber !== null) {
-      try {
-        await validateTableNumberForCafe(tableNumber, cafe);
-      } catch (error) {
-        return res.status(error.status || 400).json({ message: error.message });
-      }
+    let resolvedPayload;
+    let tableDoc = null;
+    try {
+      const [payloadResult, tableResult] = await Promise.all([
+        buildResolvedOrderPayload(cafeId, req.body?.items, { allowUnavailable: true }),
+        tableNumber !== null
+          ? findTableForCafe(tableNumber, { _id: cafeId })
+          : Promise.resolve(null),
+      ]);
+      resolvedPayload = payloadResult;
+      tableDoc = tableResult?.table || null;
+    } catch (error) {
+      return res.status(error.status || 400).json({ message: error.message });
     }
+
+    const { cafe, resolvedItems, menuMap, cigaretteCategorySet, subtotalAmount, discountAmount, taxAmount, totalAmount, principalAmount, profitAmount } =
+      resolvedPayload;
 
     if (cafe.isActive === false) {
       return res.status(403).json({ message: "This cafe is not accepting orders" });
@@ -828,10 +1027,6 @@ exports.createStaffOrder = async (req, res) => {
       }
     }
 
-    const linkedCustomer = orderType === "food" && phone
-      ? await upsertCustomerFromOrder({ phone, name: customerName, tableNumber, cafeId })
-      : null;
-
     if (orderType === "cigarette" && !allCigarette) {
       return res.status(400).json({ message: "Cigarette orders may only include cigarette menu items" });
     }
@@ -840,10 +1035,52 @@ exports.createStaffOrder = async (req, res) => {
       return res.status(403).json({ message: "Waiters may only create cigarette orders" });
     }
 
+    const [linkedCustomer, existingTableOrder] = await Promise.all([
+      orderType === "food" && phone
+        ? upsertCustomerFromOrder({ phone, name: customerName, tableNumber, cafeId })
+        : Promise.resolve(null),
+      orderType !== "cigarette" && tableNumber
+        ? findActiveTableFoodOrder(cafeId, tableNumber, { tableDoc })
+        : Promise.resolve(null),
+    ]);
+
     // Cigarette pricing is principal + profit per piece. Counter orders do not
     // require an inventory quantity to be entered before they can be created.
+    const paymentValue = normalizePaymentMode(req.body?.paymentMode, "cash");
     let order;
-    try {
+    let responseStatus = 201;
+    let emittedEvent = "NEW_ORDER";
+
+    if (orderType !== "cigarette" && tableNumber && existingTableOrder) {
+      if (
+        !isSameCustomerForTableOrder(existingTableOrder, {
+          phone,
+          customerName,
+          customerId: linkedCustomer?._id || null,
+        })
+      ) {
+        return res.status(409).json({
+          message: `Table ${tableNumber} is reserved for ${existingTableOrder.customerName || "the current customer"}. Mark the active bill as paid before creating an order for a new customer.`,
+        });
+      }
+
+      order = await consolidateIntoActiveOrder({
+        activeOrder: existingTableOrder,
+        cafe,
+        resolvedItems,
+        notes,
+        paymentMode: req.body?.paymentMode ? paymentValue : existingTableOrder.paymentMode,
+        customerName,
+        phone,
+        customerId: linkedCustomer?._id || existingTableOrder.customerId || null,
+        source: existingTableOrder.source || "manual",
+        nextStatus: status,
+      });
+      responseStatus = 200;
+      emittedEvent = "ORDER_UPDATED";
+    }
+
+    if (!order) {
       order = await Order.create({
         cafeId,
         tableNumber,
@@ -859,7 +1096,7 @@ exports.createStaffOrder = async (req, res) => {
         totalAmount,
         principalAmount,
         profitAmount,
-        paymentMode: normalizePaymentMode(req.body?.paymentMode, "cash"),
+        paymentMode: paymentValue,
         source: "manual",
         orderType,
         status,
@@ -874,20 +1111,22 @@ exports.createStaffOrder = async (req, res) => {
           }
           : {}),
       });
-    } catch (error) {
-      throw error;
     }
 
     // Cigarette counter sales should not fight dining table reserved/free state.
     if (orderType !== "cigarette" && tableNumber) {
-      await Table.findOneAndUpdate(
-        { cafeId, tableNumber },
-        { $set: { status: ["served", "paid", "rejected"].includes(status) ? "free" : "reserved" } }
-      );
+      await syncTableStatusFromActiveOrders(cafeId, tableNumber, { tableDoc });
     }
 
-    emitCafeEvent(order.cafeId, "NEW_ORDER", order);
-    return res.status(201).json(order);
+    const responseOrder = typeof order?.toObject === "function" ? order.toObject() : order;
+    const responsePayload = {
+      ...responseOrder,
+      mergedIntoExisting: emittedEvent === "ORDER_UPDATED",
+      addedItemsCount: resolvedItems.reduce((sum, item) => sum + Number(item?.qty || 0), 0),
+    };
+
+    emitCafeEvent(order.cafeId, emittedEvent, responsePayload);
+    return res.status(responseStatus).json(responsePayload);
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message || "Server error", error });
   }
@@ -1068,33 +1307,12 @@ exports.updateOrder = async (req, res) => {
     const isCigaretteOrder =
       String(order.orderType || "food").toLowerCase() === "cigarette";
 
-    if (!isCigaretteOrder) {
-      if (["served", "paid", "rejected"].includes(order.status)) {
-        await Table.findOneAndUpdate(
-          { cafeId: order.cafeId, tableNumber: order.tableNumber },
-          { $set: { status: "free" } }
-        );
-      } else if (["pending", "accepted", "baking", "preparing", "ready"].includes(order.status)) {
-        await Table.findOneAndUpdate(
-          { cafeId: order.cafeId, tableNumber: order.tableNumber },
-          { $set: { status: "reserved" } }
-        );
-      }
+    if (!isCigaretteOrder && order.tableNumber) {
+      await syncTableStatusFromActiveOrders(order.cafeId, order.tableNumber);
     }
 
     if (!isCigaretteOrder && prevTableNumber && prevTableNumber !== Number(order.tableNumber)) {
-      const oldTableHasActiveOrders = await Order.exists({
-        cafeId: order.cafeId,
-        tableNumber: prevTableNumber,
-        status: { $nin: ["served", "paid", "rejected"] },
-        orderType: { $ne: "cigarette" },
-        _id: { $ne: order._id },
-      });
-
-      await Table.findOneAndUpdate(
-        { cafeId: order.cafeId, tableNumber: prevTableNumber },
-        { $set: { status: oldTableHasActiveOrders ? "reserved" : "free" } }
-      );
+      await syncTableStatusFromActiveOrders(order.cafeId, prevTableNumber);
     }
 
     return res.json(order);

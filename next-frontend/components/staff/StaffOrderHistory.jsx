@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Clock, History, Search, SlidersHorizontal, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { authHeaders } from "../../lib/auth";
 import { useClientAuth } from "../../lib/useClientAuth";
@@ -26,56 +27,92 @@ function historyOrderTotal(order) {
     : Number(order?.totalAmount || 0);
 }
 
+function orderTimestampMs(order) {
+  const raw = order?.paidAt || order?.createdAt || order?.updatedAt;
+  const ms = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function formatOrderTime(order) {
+  const raw = order?.createdAt || order?.paidAt;
+  if (!raw) return "";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function HistoryOrderCard({ order }) {
   const cigarette = isCigaretteOrder(order);
   const manual = String(order.source || "").toLowerCase() === "manual";
   const tableLabel = Number(order.tableNumber || 0) > 0 ? `Table ${order.tableNumber}` : "Walk-in";
+  const timeLabel = formatOrderTime(order);
+  const total = historyOrderTotal(order);
 
   return (
-    <Card className="min-w-0 border border-slate-200 shadow-sm">
-      <CardContent>
+    <Card className="min-w-0 border border-slate-200/90 shadow-sm dark:border-slate-800 dark:bg-slate-900/90">
+      <CardContent className="p-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0 break-words font-bold text-slate-900">
-            #{String(order._id).slice(-6)} · {tableLabel}
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="font-black text-slate-900 dark:text-slate-100">
+              #{String(order._id).slice(-6).toUpperCase()}
+            </span>
+            <span className="text-xs font-bold text-slate-500">· {tableLabel}</span>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${cigarette ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${cigarette ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
               {cigarette ? "Cigarette" : "Food"}
             </span>
-            <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${manual ? "border-amber-200 bg-amber-50 text-amber-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}>
-              {manual ? "Manual order" : "QR scanned"}
+            <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${manual ? "border-amber-200 bg-amber-50 text-amber-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}>
+              {manual ? "Manual" : "QR"}
             </span>
-            <div className="text-xs font-semibold uppercase text-orange-700">{order.status}</div>
+            <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+              String(order.status || "").toLowerCase() === "rejected"
+                ? "bg-red-100 text-red-700"
+                : "bg-emerald-100 text-emerald-800"
+            }`}>
+              {order.status}
+            </span>
           </div>
         </div>
-        <div className="mt-1 text-xs text-slate-500">
-          {order.createdAt ? new Date(order.createdAt).toLocaleString() : ""}
+
+        <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-500">
+          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{timeLabel}</span>
+          {order.paymentMode ? (
+            <span className="ml-auto font-bold uppercase text-slate-600 dark:text-slate-300">
+              {String(order.paymentMode)}
+            </span>
+          ) : null}
         </div>
-        {!cigarette && (
-          <div className="mt-2 grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
-            <div><span className="font-semibold text-slate-500">Customer:</span> {order.customerName || "-"}</div>
-            <div><span className="font-semibold text-slate-500">Phone:</span> {order.phone || "-"}</div>
+
+        {!cigarette && (order.customerName || order.phone) ? (
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-700 dark:text-slate-300">
+            <span><span className="font-semibold text-slate-500">Customer:</span> {order.customerName || "-"}</span>
+            {order.phone ? <span><span className="font-semibold text-slate-500">Phone:</span> {order.phone}</span> : null}
           </div>
-        )}
+        ) : null}
+
         {Array.isArray(order.items) && order.items.length > 0 ? (
-          <div className="mt-2 break-words text-xs text-slate-600">
+          <div className="mt-2 break-words rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
             {order.items.map((item) => `${item.name} ×${item.qty}`).join(" · ")}
           </div>
         ) : null}
-        {order.paymentMode ? (
-          <div className="mt-1 text-xs font-semibold text-slate-500">
-            Payment: {String(order.paymentMode).toUpperCase()}
-          </div>
-        ) : null}
+
         {order.notes ? (
-          <div className="mt-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">Order note</div>
-            <div className="mt-1 break-words">{order.notes}</div>
+          <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+            <span className="font-bold uppercase tracking-wide text-amber-700">Note: </span>
+            <span className="break-words">{order.notes}</span>
           </div>
         ) : null}
-        <div className="mt-2 flex justify-between gap-2 text-sm font-semibold text-slate-900">
-          <span>Total</span>
-          <span className="shrink-0">INR {(cigarette ? cigaretteHistoryTotal(order) : Number(order.totalAmount || 0)).toFixed(2)}</span>
+
+        <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-sm font-black text-slate-900 dark:border-slate-800 dark:text-slate-100">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total</span>
+          <span className="tabular-nums">₹{total.toFixed(2)}</span>
         </div>
       </CardContent>
     </Card>
@@ -88,6 +125,8 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
   const [cafeIdOverride, setCafeIdOverride] = useState("");
   const cafeId = useMemo(() => cafeIdOverride || user?.cafeId || "", [cafeIdOverride, user?.cafeId]);
 
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [minTotal, setMinTotal] = useState("");
@@ -99,14 +138,52 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [paidNotes, setPaidNotes] = useState([]);
-  const completedOrders = useMemo(
-    () => orders.filter((order) => ["paid", "rejected"].includes(String(order?.status || "").trim().toLowerCase())),
-    [orders]
+
+  const completedOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders
+      .filter((order) => ["paid", "rejected"].includes(String(order?.status || "").trim().toLowerCase()))
+      .filter((order) => {
+        if (!q) return true;
+        const idShort = String(order?._id || "").slice(-6).toLowerCase();
+        const tableStr = Number(order?.tableNumber || 0) > 0 ? `table ${order.tableNumber}` : "walk-in";
+        const itemNames = Array.isArray(order?.items)
+          ? order.items.map((it) => it?.name || "").join(" ")
+          : "";
+        return [
+          idShort,
+          tableStr,
+          String(order?.tableNumber || ""),
+          order?.customerName,
+          order?.phone,
+          order?.status,
+          itemNames,
+        ]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(q));
+      })
+      .slice()
+      .sort((a, b) => orderTimestampMs(b) - orderTimestampMs(a));
+  }, [orders, searchQuery]);
+
+  const regularRevenue = useMemo(
+    () => completedOrders.filter((o) => !isCigaretteOrder(o)).reduce((sum, order) => sum + historyOrderTotal(order), 0),
+    [completedOrders]
   );
-  const regularOrders = useMemo(() => completedOrders.filter((order) => !isCigaretteOrder(order)), [completedOrders]);
-  const cigaretteOrders = useMemo(() => completedOrders.filter(isCigaretteOrder), [completedOrders]);
-  const regularRevenue = useMemo(() => regularOrders.reduce((sum, order) => sum + historyOrderTotal(order), 0), [regularOrders]);
-  const cigaretteRevenue = useMemo(() => cigaretteOrders.reduce((sum, order) => sum + historyOrderTotal(order), 0), [cigaretteOrders]);
+  const cigaretteRevenue = useMemo(
+    () => completedOrders.filter(isCigaretteOrder).reduce((sum, order) => sum + historyOrderTotal(order), 0),
+    [completedOrders]
+  );
+  const totalRevenue = regularRevenue + cigaretteRevenue;
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (orderType !== "all") count += 1;
+    if (minTotal !== "") count += 1;
+    if (maxTotal !== "") count += 1;
+    if (status.trim()) count += 1;
+    return count;
+  }, [orderType, minTotal, maxTotal, status]);
 
   useEffect(() => {
     if (!showPaymentNotes || !cafeId || typeof window === "undefined") return;
@@ -133,19 +210,25 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
     setTo(formatDatetimeLocal(now));
   }, []);
 
-  const load = async () => {
+  const load = async (overrides = null) => {
     if (!cafeId) return;
     setLoading(true);
     setError("");
     try {
+      const f = overrides?.from ?? from;
+      const t = overrides?.to ?? to;
+      const min = overrides?.minTotal ?? minTotal;
+      const max = overrides?.maxTotal ?? maxTotal;
+      const st = overrides?.status ?? status;
+      const ot = overrides?.orderType ?? orderType;
       const qs = new URLSearchParams();
-      if (from) qs.set("from", new Date(from).toISOString());
-      if (to) qs.set("to", new Date(to).toISOString());
-      if (minTotal !== "") qs.set("minTotal", String(minTotal));
-      if (maxTotal !== "") qs.set("maxTotal", String(maxTotal));
-      if (status.trim()) qs.set("status", status.trim());
+      if (f) qs.set("from", new Date(f).toISOString());
+      if (t) qs.set("to", new Date(t).toISOString());
+      if (min !== "") qs.set("minTotal", String(min));
+      if (max !== "") qs.set("maxTotal", String(max));
+      if (st.trim()) qs.set("status", st.trim());
       qs.set("scope", "history");
-      qs.set("orderType", orderType || "all");
+      qs.set("orderType", ot || "all");
       const q = qs.toString();
       const list = await apiFetch(`/api/orders/${cafeId}${q ? `?${q}` : ""}`, {
         headers: { ...(token ? authHeaders() : {}) },
@@ -167,9 +250,55 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, cafeId, from, to, orderType]);
 
+  const applyDatePreset = (daysBack) => {
+    const now = new Date();
+    const start = startOfLocalDay(now);
+    if (daysBack > 0) start.setDate(start.getDate() - daysBack);
+    const nextFrom = formatDatetimeLocal(start);
+    const nextTo = formatDatetimeLocal(now);
+    setFrom(nextFrom);
+    setTo(nextTo);
+    load({ from: nextFrom, to: nextTo });
+  };
+
+  const resetFilters = () => {
+    const now = new Date();
+    const start = startOfLocalDay(now);
+    const nextFrom = formatDatetimeLocal(start);
+    const nextTo = formatDatetimeLocal(now);
+    setFrom(nextFrom);
+    setTo(nextTo);
+    setMinTotal("");
+    setMaxTotal("");
+    setStatus("");
+    setOrderType("all");
+    setSearchQuery("");
+    setFiltersOpen(false);
+    load({ from: nextFrom, to: nextTo, minTotal: "", maxTotal: "", status: "", orderType: "all" });
+  };
+
+  const navConfig = roleGate === "kitchen"
+    ? {
+        variant: "kitchen",
+        onRefresh: () => load(),
+        refreshLabel: "Refresh",
+        historyHref: "/kitchen/history",
+      }
+    : {
+        variant: "history",
+        dashboardHref: backHref || "/",
+        backLabel: dashboardLabel,
+        onRefresh: () => load(),
+        refreshLabel: "Refresh",
+      };
+
+  const titleIcon = (
+    <History className="h-5 w-5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+  );
+
   if (!authReady) {
     return (
-      <StaffShell title={title} subtitle="Loading session…" contentClassName="mx-auto max-w-6xl">
+      <StaffShell title={title} titleIcon={titleIcon} contentClassName="mx-auto max-w-5xl">
         <AppLoading label="Loading" />
       </StaffShell>
     );
@@ -177,19 +306,14 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
 
   return (
     <StaffShell
-      staffNav={{
-        variant: "history",
-        dashboardHref: backHref || "/",
-        backLabel: dashboardLabel,
-        onRefresh: load,
-      }}
+      staffNav={navConfig}
       title={title}
-      subtitle="Filter past orders by date, type, and amount."
-      contentClassName="mx-auto max-w-6xl space-y-8 px-4 sm:px-6"
+      titleIcon={titleIcon}
+      contentClassName="mx-auto max-w-5xl space-y-4 pb-10"
     >
       {!user?.cafeId && (
-        <Card className="border border-orange-100 shadow-lg">
-          <CardContent>
+        <Card className="border border-orange-100 shadow-sm">
+          <CardContent className="p-4">
             <div className="text-sm font-semibold text-slate-800">Venue</div>
             <div className="mt-2 flex gap-2">
               <Input
@@ -202,191 +326,200 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
         </Card>
       )}
 
-      <Card id="staff-history-filters" className="border border-orange-100 shadow-lg">
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <div className="text-xs font-semibold text-slate-500">From</div>
-              <Input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-slate-500">To</div>
-              <Input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-slate-500">Min total (INR)</div>
-              <Input value={minTotal} onChange={(e) => setMinTotal(e.target.value)} placeholder="0" />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-slate-500">Max total (INR)</div>
-              <Input value={maxTotal} onChange={(e) => setMaxTotal(e.target.value)} placeholder="optional" />
-            </div>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <div className="text-xs font-semibold text-slate-500">Order type</div>
-              <select
-                className="mt-1 w-full rounded-2xl border border-slate-200 bg-white/90 p-3 text-sm text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-orange-300/70 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100"
-                value={orderType}
-                onChange={(e) => setOrderType(e.target.value)}
+      {/* Horizontal Search + Filter Bar */}
+      <div id="staff-history-filters" className="relative space-y-2">
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 p-2 shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search order #, table, name, phone, item..."
+              aria-label="Search order history"
+              className="h-10 w-full rounded-lg bg-slate-100/80 pl-9 pr-8 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-400/50 dark:bg-slate-800 dark:text-slate-100"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
               >
-                <option value="all">All orders</option>
-                <option value="food">Food only</option>
-                <option value="cigarette">Cigarettes only</option>
-              </select>
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            aria-expanded={filtersOpen}
+            aria-label="Filter orders"
+            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition ${
+              filtersOpen || activeFilterCount > 0
+                ? "border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-300"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            {activeFilterCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md bg-orange-600 px-1 text-[10px] font-black text-white">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Collapsible Compact Filter Drawer */}
+        {filtersOpen && (
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-lg dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset(0)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-orange-50 hover:border-orange-200"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset(1)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-orange-50 hover:border-orange-200"
+                >
+                  Last 2 days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset(7)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-orange-50 hover:border-orange-200"
+                >
+                  Last 7 days
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs font-bold text-slate-500 hover:text-red-600"
+              >
+                Reset
+              </button>
             </div>
-            <div>
-              <div className="text-xs font-semibold text-slate-500">Status (comma-separated)</div>
-              <Input
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                placeholder="paid, served, ready"
-              />
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">From</div>
+                <Input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 h-9 text-xs" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">To</div>
+                <Input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 h-9 text-xs" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Order type</div>
+                <select
+                  className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-300/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value)}
+                >
+                  <option value="all">All orders</option>
+                  <option value="food">Food only</option>
+                  <option value="cigarette">Cigarettes only</option>
+                </select>
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Status</div>
+                <Input
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  placeholder="paid, rejected"
+                  className="mt-1 h-9 text-xs"
+                />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Min total (INR)</div>
+                <Input value={minTotal} onChange={(e) => setMinTotal(e.target.value)} placeholder="0" className="mt-1 h-9 text-xs" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Max total (INR)</div>
+                <Input value={maxTotal} onChange={(e) => setMaxTotal(e.target.value)} placeholder="optional" className="mt-1 h-9 text-xs" />
+              </div>
+              <div className="sm:col-span-2 flex items-end justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setFiltersOpen(false)}>
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setFiltersOpen(false);
+                    load();
+                  }}
+                  disabled={!cafeId || loading}
+                >
+                  {loading ? "Loading…" : "Apply filters"}
+                </Button>
+              </div>
             </div>
           </div>
-          <Button onClick={load} disabled={!cafeId || loading}>
-            {loading ? "Loading…" : "Apply filters"}
-          </Button>
-          {error && <div className="text-sm font-semibold text-red-700">{error}</div>}
-        </CardContent>
-      </Card>
+        )}
 
-      {showPaymentNotes ? (
-        <Card className="border border-emerald-100 shadow-lg">
-          <CardContent>
+        {error && <div className="text-sm font-semibold text-red-700">{error}</div>}
+      </div>
+
+      {/* Compact Horizontal Summary Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white/85 px-4 py-2.5 text-xs shadow-xs dark:border-slate-800 dark:bg-slate-900/85">
+        <div className="font-bold text-slate-800 dark:text-slate-200">
+          {completedOrders.length} {completedOrders.length === 1 ? "order" : "orders"} (newest first)
+        </div>
+        <div className="flex flex-wrap items-center gap-3 font-semibold text-slate-600 dark:text-slate-400">
+          <span>Food: <strong className="text-slate-900 dark:text-slate-100">₹{regularRevenue.toFixed(0)}</strong></span>
+          <span>Cigarettes: <strong className="text-amber-800 dark:text-amber-300">₹{cigaretteRevenue.toFixed(0)}</strong></span>
+          <span>Total: <strong className="text-emerald-700 dark:text-emerald-400">₹{totalRevenue.toFixed(0)}</strong></span>
+        </div>
+      </div>
+
+      {/* Time-Ordered Orders List */}
+      <div className="space-y-3">
+        {loading && completedOrders.length === 0 ? (
+          <AppLoading label="Loading orders" />
+        ) : completedOrders.length > 0 ? (
+          completedOrders.map((order) => <HistoryOrderCard key={order._id} order={order} />)
+        ) : cafeId ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-10 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-400">
+            No orders match your search or filters.
+          </div>
+        ) : null}
+      </div>
+
+      {showPaymentNotes && paidNotes.length > 0 ? (
+        <Card className="border border-emerald-100 shadow-sm">
+          <CardContent className="p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-lg font-bold text-slate-900">Paid payment notes</div>
-                <div className="mt-1 text-sm text-slate-500">Notes marked as paid by the chef.</div>
-              </div>
-              <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+              <div className="text-sm font-bold text-slate-900">Paid payment notes</div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                 {paidNotes.length} paid
               </div>
             </div>
-            {paidNotes.length ? (
-              <div className="mt-4 space-y-3">
-                {paidNotes.map((note) => (
-                  <div key={note.id} className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900">{note.customerName}</div>
-                        <div className="mt-1 text-xs text-slate-500">{note.phone || "No phone number"}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs font-semibold uppercase text-emerald-700">Paid</div>
-                        <div className="font-black text-slate-900">INR {Number(note.amountDue || 0).toFixed(2)}</div>
-                      </div>
-                    </div>
-                    <div className="mt-3 text-sm text-slate-700">{note.note}</div>
-                    <div className="mt-2 text-xs text-slate-500">
-                      Added {note.createdAt ? new Date(note.createdAt).toLocaleString() : ""}
-                    </div>
+            <div className="mt-3 space-y-2">
+              {paidNotes.map((note) => (
+                <div key={note.id} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                    <span>{note.customerName}{note.phone ? ` · ${note.phone}` : ""}</span>
+                    <span>₹{Number(note.amountDue || 0).toFixed(2)}</span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="mt-4 rounded-2xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">
-                No paid payment notes yet.
-              </div>
-            )}
+                  <div className="mt-1 text-slate-700">{note.note}</div>
+                </div>
+              ))}
+            </div>
           </CardContent>
         </Card>
       ) : null}
-
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white/80 px-4 py-3 shadow-sm lg:col-start-1 lg:row-start-1">
-          <div>
-            <h2 className="font-black text-slate-900">Regular item orders</h2>
-            <div className="mt-1 text-xs font-semibold text-slate-500">Revenue: INR {regularRevenue.toFixed(2)}</div>
-          </div>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">{regularOrders.length} orders</span>
-        </div>
-        <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 shadow-sm lg:col-start-2 lg:row-start-1">
-          <div>
-            <h2 className="font-black text-amber-950">Cigarette orders</h2>
-            <div className="mt-1 text-xs font-semibold text-amber-800">Revenue: INR {cigaretteRevenue.toFixed(2)}</div>
-          </div>
-          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-amber-800">{cigaretteOrders.length} orders</span>
-        </div>
-        <div className="col-span-full grid min-w-0 gap-5 lg:grid-cols-2">
-          <div className="min-w-0 space-y-3">
-            {regularOrders.map((order) => <HistoryOrderCard key={order._id} order={order} />)}
-            {!loading && cafeId && regularOrders.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-600">No regular orders match these filters.</div>
-            )}
-          </div>
-          <div className="min-w-0 space-y-3">
-            {cigaretteOrders.map((order) => <HistoryOrderCard key={order._id} order={order} />)}
-            {!loading && cafeId && cigaretteOrders.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-amber-300 px-4 py-8 text-center text-sm text-amber-800">No cigarette orders match these filters.</div>
-            )}
-          </div>
-        </div>
-        {/* Legacy single-grid renderer retained below for reference; independent columns render above. */}
-        {[].map((o) => {
-          const cigarette = isCigaretteOrder(o);
-          const manual = String(o.source || "").toLowerCase() === "manual";
-          const tableLabel =
-            Number(o.tableNumber || 0) > 0 ? `Table ${o.tableNumber}` : "Walk-in";
-          return (
-            <Card key={o._id} className={`min-w-0 border border-slate-200 shadow-sm ${cigarette ? "lg:col-start-2" : "lg:col-start-1"}`}>
-              <CardContent>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-slate-900">
-                    #{String(o._id).slice(-6)} · {tableLabel}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {cigarette ? (
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
-                        Cigarette
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                        Food
-                      </span>
-                    )}
-                    <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${manual ? "border-amber-200 bg-amber-50 text-amber-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}>
-                      {manual ? "Manual order" : "QR scanned"}
-                    </span>
-                    <div className="text-xs font-semibold uppercase text-orange-700">{o.status}</div>
-                  </div>
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {o.createdAt ? new Date(o.createdAt).toLocaleString() : ""}
-                </div>
-                {!cigarette && (
-                  <div className="mt-2 grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
-                  <div><span className="font-semibold text-slate-500">Customer:</span> {o.customerName || "-"}</div>
-                  <div><span className="font-semibold text-slate-500">Phone:</span> {o.phone || "-"}</div>
-                </div>
-                )}
-                {Array.isArray(o.items) && o.items.length > 0 ? (
-                  <div className="mt-2 text-xs text-slate-600">
-                    {o.items
-                      .map((it) => `${it.name} ×${it.qty}`)
-                      .join(" · ")}
-                  </div>
-                ) : null}
-                {o.paymentMode && (
-                  <div className="mt-1 text-xs font-semibold text-slate-500">
-                    Payment: {String(o.paymentMode).toUpperCase()}
-                  </div>
-                )}
-                {o.notes ? (
-                  <div className="mt-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">Order note</div>
-                    <div className="mt-1 break-words">{o.notes}</div>
-                  </div>
-                ) : null}
-                <div className="mt-2 flex justify-between text-sm font-semibold text-slate-900">
-                  <span>Total</span>
-                  <span>INR {(cigarette ? cigaretteHistoryTotal(o) : Number(o.totalAmount || 0)).toFixed(2)}</span>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
     </StaffShell>
   );
 }
+

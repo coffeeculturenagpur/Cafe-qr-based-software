@@ -42,14 +42,14 @@ export default function SoundControl({ className = "" }) {
 
   return (
     <div
-      className={`menu-control flex items-center gap-1 rounded-full px-1.5 py-1 ${className}`}
+      className={`menu-control flex items-center gap-1 rounded-lg px-1.5 py-1 ${className}`}
       role="group"
       aria-label="Sound and vibration"
     >
       <button
         type="button"
         onClick={toggleMute}
-        className="menu-muted flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+        className="menu-muted flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/10"
         aria-pressed={!prefs.muted}
         aria-label={prefs.muted ? "Turn sound on" : "Mute sound"}
       >
@@ -62,7 +62,7 @@ export default function SoundControl({ className = "" }) {
       <button
         type="button"
         onClick={toggleVibrate}
-        className={`flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10 ${
+        className={`flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/10 ${
           prefs.vibrate ? "menu-text" : "menu-muted"
         }`}
         aria-pressed={prefs.vibrate}
@@ -73,7 +73,7 @@ export default function SoundControl({ className = "" }) {
       <button
         type="button"
         onClick={runTest}
-        className="menu-muted flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+        className="menu-muted flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/10"
         aria-label="Test sound and vibration"
         title="Test sound and vibration"
       >

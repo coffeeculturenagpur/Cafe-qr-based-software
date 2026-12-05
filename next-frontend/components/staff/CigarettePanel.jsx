@@ -352,9 +352,9 @@ export function CigarettePanel({
   return (
     <div
       id={id}
-      className={`space-y-4 ${className} ${isAdminVariant ? "rounded-3xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm" : ""}`}
+      className={`space-y-4 ${className} ${isAdminVariant ? "rounded-xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm" : ""}`}
     >
-      <div className={`flex flex-wrap items-center justify-between gap-3 ${isAdminVariant ? "rounded-2xl border border-amber-200 bg-white/80 px-3 py-2" : ""}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${isAdminVariant ? "rounded-lg border border-amber-200 bg-white/80 px-3 py-2" : ""}`}>
         <div>
           <h2 className={`text-lg font-bold ${isAdminVariant ? "text-amber-900" : "text-slate-900 dark:text-slate-100"}`}>
             {isAdminVariant ? "Cigarette checkout" : "Cigarettes"}
@@ -365,10 +365,10 @@ export function CigarettePanel({
           </p>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
-          <span className={`inline-flex items-center justify-center rounded-full border px-4 py-2 text-sm font-bold shadow-sm ${isAdminVariant ? "border-amber-200 bg-amber-100 text-amber-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+          <span className={`inline-flex items-center justify-center rounded-lg border px-4 py-2 text-sm font-bold shadow-sm ${isAdminVariant ? "border-amber-200 bg-amber-100 text-amber-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
             {liveOrders.length} open
           </span>
-          <span className={`w-full rounded-full border px-5 py-2 text-center text-base font-bold tabular-nums shadow-sm sm:w-auto sm:text-lg ${isAdminVariant ? "border-orange-200 bg-orange-100 text-orange-900" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+          <span className={`w-full rounded-lg border px-5 py-2 text-center text-base font-bold tabular-nums shadow-sm sm:w-auto sm:text-lg ${isAdminVariant ? "border-orange-200 bg-orange-100 text-orange-900" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
             INR {principalBalance.toFixed(2)} balance
           </span>
           <Button type="button" variant="outline" onClick={load} disabled={loading || !cafeId}>
@@ -389,7 +389,7 @@ export function CigarettePanel({
       ) : null}
 
       {canCreate ? (
-        <div className={`rounded-3xl border p-4 shadow-sm ${isAdminVariant ? "border-amber-200 bg-white" : "border-slate-200 bg-white/90 dark:border-slate-800 dark:bg-slate-950/60"}`}>
+        <div className={`rounded-xl border p-4 shadow-sm ${isAdminVariant ? "border-amber-200 bg-white" : "border-slate-200 bg-white/90 dark:border-slate-800 dark:bg-slate-950/60"}`}>
           <div className={`mb-3 text-sm font-semibold ${isAdminVariant ? "text-amber-900" : "text-slate-800 dark:text-slate-100"}`}>
             {isAdminVariant ? "Checkout for orders" : "Manual cigarette order"}
           </div>
@@ -435,7 +435,7 @@ export function CigarettePanel({
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-slate-700 dark:text-slate-200">Payment</span>
               <select
-                className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
                 value={draft.paymentMode}
                 onChange={(e) => setDraft((prev) => ({ ...prev, paymentMode: e.target.value }))}
               >
@@ -452,7 +452,7 @@ export function CigarettePanel({
               <strong>Cigarettes</strong> (same spelling as on the menu card), then click Refresh.
             </div>
           ) : (
-            <div className={`rounded-3xl border p-3 ${isAdminVariant ? "border-amber-200 bg-amber-50/60" : "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/20"}`}>
+            <div className={`rounded-xl border p-3 ${isAdminVariant ? "border-amber-200 bg-amber-50/60" : "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/20"}`}>
                 <div className="mb-3">
                   <div className={`text-sm font-bold ${isAdminVariant ? "text-amber-900" : "text-emerald-950 dark:text-emerald-100"}`}>Create customer order</div>
                   <div className={`mt-1 text-xs ${isAdminVariant ? "text-amber-700" : "text-emerald-800 dark:text-emerald-300"}`}>Add cigarettes using the cards below.</div>
@@ -548,7 +548,7 @@ export function CigarettePanel({
             return (
               <div
                 key={order._id}
-                className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-950/70"
+                className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-950/70"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
@@ -634,7 +634,7 @@ export function CigarettePanel({
       <div className="space-y-3">
         <div className="flex items-center justify-between text-sm font-semibold text-slate-800 dark:text-slate-100">
           <span>Previous cigarette orders</span>
-          <span className="rounded-full border border-slate-200 px-3 py-1 text-xs">{previousOrders.length}</span>
+          <span className="rounded-lg border border-slate-200 px-3 py-1 text-xs">{previousOrders.length}</span>
         </div>
         {previousOrders.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">No previous cigarette orders.</div>

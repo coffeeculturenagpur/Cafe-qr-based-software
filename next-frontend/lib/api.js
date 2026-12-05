@@ -1,4 +1,6 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
+const DEFAULT_READ_TIMEOUT_MS = 15000;
+const DEFAULT_WRITE_TIMEOUT_MS = 30000;
 
 export function getApiBaseUrl() {
   if (!API_BASE_URL) return "";
@@ -11,19 +13,63 @@ export async function apiFetch(path, options = {}) {
   // In local dev this pairs with Next rewrites to proxy /api/* to the backend.
   const url = path.startsWith("http") ? path : `${baseUrl}${path}`;
 
-  const method = String(options.method || "GET").toUpperCase();
-  const hasBody = typeof options.body !== "undefined" && options.body !== null;
-  const isFormDataBody = typeof FormData !== "undefined" && hasBody && options.body instanceof FormData;
+  const {
+    timeoutMs: explicitTimeoutMs,
+    signal: externalSignal,
+    ...fetchOptions
+  } = options;
+
+  const method = String(fetchOptions.method || "GET").toUpperCase();
+  const timeoutMs =
+    typeof explicitTimeoutMs === "number"
+      ? explicitTimeoutMs
+      : method === "GET" || method === "HEAD"
+        ? DEFAULT_READ_TIMEOUT_MS
+        : DEFAULT_WRITE_TIMEOUT_MS;
+  const hasBody = typeof fetchOptions.body !== "undefined" && fetchOptions.body !== null;
+  const isFormDataBody = typeof FormData !== "undefined" && hasBody && fetchOptions.body instanceof FormData;
   const shouldSetJsonContentType = hasBody && !isFormDataBody && method !== "GET" && method !== "HEAD";
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: options.credentials ?? "include",
-    headers: {
-      ...(shouldSetJsonContentType ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  let timeoutId = null;
+
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  if (typeof timeoutMs === "number" && timeoutMs > 0) {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
+  let res;
+  try {
+    res = await fetch(url, {
+      ...fetchOptions,
+      signal: controller.signal,
+      credentials: fetchOptions.credentials ?? "include",
+      headers: {
+        ...(shouldSetJsonContentType ? { "Content-Type": "application/json" } : {}),
+        ...(fetchOptions.headers || {}),
+      },
+    });
+  } catch (err) {
+    if (timedOut && err?.name === "AbortError") {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Please check that the server is running.`);
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+  }
 
   const text = await res.text();
   const contentType = res.headers.get("content-type") || "";

@@ -108,7 +108,7 @@ exports.resetTableSessions = async (req, res) => {
     }
 
     const now = new Date();
-    await Table.updateMany({ cafeId }, { $set: { sessionResetAt: now } });
+    await Table.updateMany({ cafeId }, { $set: { status: "free", sessionResetAt: now } });
     return res.json({ message: "Table sessions reset", sessionResetAt: now });
   } catch (error) {
     return res.status(500).json({ message: "Server error", error });
