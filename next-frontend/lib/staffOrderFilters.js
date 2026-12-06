@@ -23,7 +23,6 @@ const ADMIN_LIVE_EXCLUDED = new Set(["paid", "rejected"]);
 const CIGARETTE_LIVE_EXCLUDED = new Set(["paid", "rejected"]);
 
 export function isKitchenLiveOrder(order) {
-  if (isCigaretteOrder(order)) return false;
   const status = normalizeStatus(order);
   return status && !KITCHEN_LIVE_EXCLUDED.has(status);
 }
@@ -35,7 +34,6 @@ export function isWaiterLiveOrder(order) {
 }
 
 export function isAdminLiveOrder(order) {
-  if (isCigaretteOrder(order)) return false;
   const status = normalizeStatus(order);
   return status && !ADMIN_LIVE_EXCLUDED.has(status);
 }

@@ -125,7 +125,9 @@ async function bootstrap() {
   try {
     await connectDB();
     const { startDailyTableResetJob } = require('./services/tableResetService');
+    const { startDailyCigaretteRolloverJob } = require('./services/cigaretteBalanceService');
     startDailyTableResetJob();
+    startDailyCigaretteRolloverJob();
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('MongoDB connection failed:', error.message);

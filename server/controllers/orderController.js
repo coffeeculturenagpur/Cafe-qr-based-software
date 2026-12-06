@@ -22,12 +22,16 @@ const {
 const {
   buildCigaretteCategorySet,
   isCigaretteMenuItem,
+  partitionResolvedItemsByType,
   assertItemsMatchOrderType,
 } = require("../utils/cigarettes");
 const {
   getLastDailyResetAt,
   getTableSessionCutoff,
 } = require("../services/tableResetService");
+const {
+  deductFromCigaretteBalances,
+} = require("../services/cigaretteBalanceService");
 
 function normalizePaymentMode(value, fallback = "cash") {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -135,6 +139,7 @@ async function resolveOrderItems(cafeId, items, { allowUnavailable = false } = {
     resolvedItems.push({
       menuItemId: menuDoc._id,
       name: menuDoc.name,
+      category: String(menuDoc.category || ""),
       price: unitPrice,
       costPrice: Number(menuDoc.costPrice || (Number(menuDoc.stockQty) ? Number(menuDoc.principalAmount || 0) / Number(menuDoc.stockQty) : 0)),
       principalPerPiece: Number(menuDoc.costPrice || (Number(menuDoc.stockQty) ? Number(menuDoc.principalAmount || 0) / Number(menuDoc.stockQty) : menuDoc.principalAmount || 0)),
@@ -202,6 +207,7 @@ function mergeOrderItems(existingItems, incomingItems) {
     const normalized = {
       menuItemId: item?.menuItemId || null,
       name: item?.name,
+      category: String(item?.category || ""),
       price: Number(item?.price || 0),
       costPrice: Number(item?.costPrice || 0),
       principalPerPiece: Number(item?.principalPerPiece || 0),
@@ -227,13 +233,27 @@ function sumOrderLineSubtotal(items) {
 
 async function decrementCigaretteBalances(cafeId, items) {
   const deduction = (Array.isArray(items) ? items : []).reduce((sum, line) => {
-    return sum + Number(line?.price || 0) * Number(line?.qty || 0);
+    const unitPrice = getCigaretteSalePrice(line);
+    return sum + unitPrice * Number(line?.qty || 0);
   }, 0);
-  if (deduction <= 0) return;
-  await Cafe.updateOne(
-    { _id: cafeId },
-    { $inc: { cigarettePrincipalBalance: -Number(deduction.toFixed(2)) } }
-  );
+  if (deduction <= 0) return null;
+  return deductFromCigaretteBalances(cafeId, deduction);
+}
+
+async function computePaidOrderCigaretteItems(cafeId, items) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const menuIds = list.map((line) => line?.menuItemId).filter(Boolean);
+  const [cafe, menuDocs] = await Promise.all([
+    Cafe.findById(cafeId).select("cigaretteCategories").lean(),
+    menuIds.length > 0
+      ? MenuItem.find({ _id: { $in: menuIds }, cafeId }).select("_id category name price").lean()
+      : Promise.resolve([]),
+  ]);
+  const categorySet = buildCigaretteCategorySet(cafe);
+  const menuMap = new Map(menuDocs.map((doc) => [String(doc._id), doc]));
+  const { cigaretteItems } = partitionResolvedItemsByType(list, menuMap, categorySet);
+  return cigaretteItems;
 }
 
 function cigaretteAccounting(items) {
@@ -328,7 +348,6 @@ async function findActiveTableFoodOrder(cafeId, tableNumber, { tableDoc = null }
     tableNumber: Number(tableNumber),
     status: { $nin: ["paid", "rejected"] },
     createdAt: { $gte: cutoff },
-    $or: FOOD_ORDER_TYPE_FILTER,
   }).sort({ createdAt: 1 });
 }
 
@@ -380,7 +399,6 @@ async function syncTableStatusFromActiveOrders(cafeId, tableNumber, { tableDoc =
     tableNumber: num,
     status: { $nin: ["paid", "rejected"] },
     createdAt: { $gte: cutoff },
-    $or: FOOD_ORDER_TYPE_FILTER,
   });
   await Table.findOneAndUpdate(
     { cafeId, tableNumber: num },
@@ -401,6 +419,7 @@ async function consolidateIntoActiveOrder({
   sessionId,
   source,
   nextStatus,
+  nextOrderType,
 }) {
   const mergedItems = mergeOrderItems(activeOrder.items, resolvedItems);
   const {
@@ -437,6 +456,7 @@ async function consolidateIntoActiveOrder({
   activeOrder.profitAmount = Number(profitAmount.toFixed(2));
   if (paymentMode) activeOrder.paymentMode = paymentMode;
   if (source) activeOrder.source = source;
+  if (nextOrderType === "food") activeOrder.orderType = "food";
 
   const currentStatus = String(activeOrder.status || "").toLowerCase();
   if (source === "qr") {
@@ -715,10 +735,10 @@ exports.listOrdersByCafe = async (req, res) => {
       q.orderType = "cigarette";
     } else if (orderType === "food") {
       q.$or = [{ orderType: "food" }, { orderType: { $exists: false } }, { orderType: null }];
-    } else if (orderType === "all" || scope === "history") {
-      // History (and explicit all) includes food + cigarette tickets
+    } else if (orderType === "all" || scope === "history" || scope === "kitchen_live") {
+      // Kitchen live board, history, and explicit all include food + cigarette orders.
     } else {
-      // Default live boards: exclude cigarette tickets
+      // Waiter live board excludes cigarette counter tickets.
       q.$or = [{ orderType: "food" }, { orderType: { $exists: false } }, { orderType: null }];
     }
 
@@ -1012,19 +1032,12 @@ exports.createStaffOrder = async (req, res) => {
     const allCigarette = resolvedItems.every((item) =>
       isCigaretteMenuItem(menuMap.get(String(item.menuItemId)), cigaretteCategorySet)
     );
-    // Mixed carts are regular kitchen orders. Only carts made entirely of
-    // cigarette items are treated as counter-only cigarette tickets.
     const orderType =
       requestedOrderType === "cigarette" || allCigarette ? "cigarette" : "food";
 
-    if (orderType === "cigarette") {
-      customerName = "";
-      phone = "";
-    } else {
-      if (!customerName) return res.status(400).json({ message: "customerName is required for manual orders" });
-      if (rawPhone && !isValidPhone(rawPhone)) {
-        return res.status(400).json({ message: "phone must contain 7 to 15 digits" });
-      }
+    if (!customerName) return res.status(400).json({ message: "customerName is required for manual orders" });
+    if (rawPhone && !isValidPhone(rawPhone)) {
+      return res.status(400).json({ message: "phone must contain 7 to 15 digits" });
     }
 
     if (orderType === "cigarette" && !allCigarette) {
@@ -1036,22 +1049,20 @@ exports.createStaffOrder = async (req, res) => {
     }
 
     const [linkedCustomer, existingTableOrder] = await Promise.all([
-      orderType === "food" && phone
+      phone
         ? upsertCustomerFromOrder({ phone, name: customerName, tableNumber, cafeId })
         : Promise.resolve(null),
-      orderType !== "cigarette" && tableNumber
+      tableNumber
         ? findActiveTableFoodOrder(cafeId, tableNumber, { tableDoc })
         : Promise.resolve(null),
     ]);
 
-    // Cigarette pricing is principal + profit per piece. Counter orders do not
-    // require an inventory quantity to be entered before they can be created.
     const paymentValue = normalizePaymentMode(req.body?.paymentMode, "cash");
     let order;
     let responseStatus = 201;
     let emittedEvent = "NEW_ORDER";
 
-    if (orderType !== "cigarette" && tableNumber && existingTableOrder) {
+    if (tableNumber && existingTableOrder) {
       if (
         !isSameCustomerForTableOrder(existingTableOrder, {
           phone,
@@ -1075,6 +1086,7 @@ exports.createStaffOrder = async (req, res) => {
         customerId: linkedCustomer?._id || existingTableOrder.customerId || null,
         source: existingTableOrder.source || "manual",
         nextStatus: status,
+        nextOrderType: orderType,
       });
       responseStatus = 200;
       emittedEvent = "ORDER_UPDATED";
@@ -1113,8 +1125,7 @@ exports.createStaffOrder = async (req, res) => {
       });
     }
 
-    // Cigarette counter sales should not fight dining table reserved/free state.
-    if (orderType !== "cigarette" && tableNumber) {
+    if (tableNumber) {
       await syncTableStatusFromActiveOrders(cafeId, tableNumber, { tableDoc });
     }
 
@@ -1251,9 +1262,14 @@ exports.updateOrder = async (req, res) => {
       }
       const { resolvedItems, menuMap, cigaretteCategorySet, subtotalAmount, discountAmount, taxAmount, totalAmount, principalAmount, profitAmount } =
         await buildResolvedOrderPayload(String(prev.cafeId), update.items, {
-          allowUnavailable: prevOrderType === "cigarette",
+          allowUnavailable: true,
         });
-      assertItemsMatchOrderType(resolvedItems, menuMap, cigaretteCategorySet, prevOrderType);
+      const allNextCigarette = resolvedItems.every((item) =>
+        isCigaretteMenuItem(menuMap.get(String(item.menuItemId)), cigaretteCategorySet)
+      );
+      if (prevOrderType === "cigarette" && !allNextCigarette) {
+        update.orderType = "food";
+      }
       update.items = resolvedItems;
       update.subtotalAmount = subtotalAmount;
       update.discountAmount = discountAmount;
@@ -1281,8 +1297,14 @@ exports.updateOrder = async (req, res) => {
 
     const previousStatus = String(prev.status || "").toLowerCase();
     const nextStatus = String(update.status || prev.status || "").toLowerCase();
-    if (prevOrderType === "cigarette" && previousStatus !== "paid" && nextStatus === "paid") {
-      await decrementCigaretteBalances(String(prev.cafeId), update.items || prev.items);
+    if (previousStatus !== "paid" && nextStatus === "paid") {
+      const paidCigaretteItems = await computePaidOrderCigaretteItems(
+        String(prev.cafeId),
+        update.items || prev.items
+      );
+      if (paidCigaretteItems.length > 0) {
+        await decrementCigaretteBalances(String(prev.cafeId), paidCigaretteItems);
+      }
     }
 
     applyOrderStatusTiming(update, prev);
@@ -1304,14 +1326,11 @@ exports.updateOrder = async (req, res) => {
       if (order.status === "paid") emitCafeEvent(order.cafeId, "ORDER_PAID", order);
     }
 
-    const isCigaretteOrder =
-      String(order.orderType || "food").toLowerCase() === "cigarette";
-
-    if (!isCigaretteOrder && order.tableNumber) {
+    if (order.tableNumber) {
       await syncTableStatusFromActiveOrders(order.cafeId, order.tableNumber);
     }
 
-    if (!isCigaretteOrder && prevTableNumber && prevTableNumber !== Number(order.tableNumber)) {
+    if (prevTableNumber && prevTableNumber !== Number(order.tableNumber)) {
       await syncTableStatusFromActiveOrders(order.cafeId, prevTableNumber);
     }
 

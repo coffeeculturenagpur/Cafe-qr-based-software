@@ -38,8 +38,12 @@ const cafeSchema = new mongoose.Schema(
       type: [{ type: String, trim: true }],
       default: [],
     },
-    /** Shared counter float for all cigarette sales. Paid tickets deduct their sale total. */
+    /** Current day's cigarette principal float (resets to 0 at 00:00 IST after rollover). */
     cigarettePrincipalBalance: { type: Number, default: 0 },
+    /** Read-only carryover from previous day's remaining principal balance; deducted first. */
+    cigarettePreviousDayBalance: { type: Number, default: 0 },
+    /** YYYY-MM-DD in IST (Asia/Kolkata) marking the latest completed rollover date. */
+    cigaretteBalanceRolloverDateIst: { type: String, default: "", trim: true },
     /** Admin-managed ordered list of category names shown in the kitchen quick-order grid */
     quickOrderCategories: {
       type: [{ type: String, trim: true }],

@@ -633,8 +633,8 @@ export default function KitchenPage() {
         setCafeInfo(cafeData || null);
         setMenuItems(Array.isArray(menuData) ? menuData : []);
         setCigarettePrincipalBalance(
-          cigarettePrincipal && Number.isFinite(Number(cigarettePrincipal.principalBalance))
-            ? Number(cigarettePrincipal.principalBalance)
+          cigarettePrincipal && Number.isFinite(Number(cigarettePrincipal.totalBalance ?? cigarettePrincipal.principalBalance))
+            ? Number(cigarettePrincipal.totalBalance ?? cigarettePrincipal.principalBalance)
             : null,
         );
         setPopularMenuItems(
@@ -726,11 +726,11 @@ export default function KitchenPage() {
     const merge = (order) => {
       const orderId = String(order?._id || "");
       const normalizedStatus = String(order?.status || "").toLowerCase();
-      if (String(order?.orderType || "").toLowerCase() === "cigarette" && normalizedStatus === "paid") {
+      if (normalizedStatus === "paid" && (String(order?.orderType || "").toLowerCase() === "cigarette" || (order?.items || []).some((it) => isCigaretteMenuItem(menuById.get(String(it?.menuItemId)) || it, cafeInfo)))) {
         apiFetch(`/api/menu/cigarette-principal/${cafeId}`, {
           headers: { ...(token ? authHeaders() : {}) },
         })
-          .then((balance) => setCigarettePrincipalBalance(Number(balance?.principalBalance || 0)))
+          .then((balance) => setCigarettePrincipalBalance(Number(balance?.totalBalance ?? balance?.principalBalance ?? 0)))
           .catch(() => {});
       }
       if (normalizedStatus !== "pending") {
@@ -814,11 +814,11 @@ export default function KitchenPage() {
           "success",
         );
       }
-      if (String(status).toLowerCase() === "paid" && String(updated?.orderType || "").toLowerCase() === "cigarette") {
+      if (String(status).toLowerCase() === "paid" && (String(updated?.orderType || "").toLowerCase() === "cigarette" || (updated?.items || []).some((it) => isCigaretteMenuItem(menuById.get(String(it?.menuItemId)) || it, cafeInfo)))) {
         const balance = await apiFetch(`/api/menu/cigarette-principal/${cafeId}`, {
           headers: { ...(token ? authHeaders() : {}) },
         });
-        setCigarettePrincipalBalance(Number(balance?.principalBalance || 0));
+        setCigarettePrincipalBalance(Number(balance?.totalBalance ?? balance?.principalBalance ?? 0));
       }
       if (String(updated?.status || status).toLowerCase() !== "pending") {
         pendingAlertOrderIdsRef.current.delete(String(orderId));

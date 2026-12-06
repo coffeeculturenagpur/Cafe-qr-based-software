@@ -3,6 +3,7 @@ const MenuItem = require("../models/MenuItem");
 const Cafe = require("../models/Cafe");
 const { buildCigaretteCategorySet, isCigaretteCategory } = require("../utils/cigarettes");
 const { canAccessCafe, forbiddenTenant } = require("../utils/tenant");
+const { ensureCigaretteBalanceRolloverForCafe } = require("../services/cigaretteBalanceService");
 
 let parse = null;
 try {
@@ -177,9 +178,9 @@ exports.getCigarettePrincipalBalance = async (req, res) => {
     const cafeId = toValidObjectId(req.params.cafeId);
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
     if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
-    const cafe = await Cafe.findById(cafeId).select("cigarettePrincipalBalance").lean();
-    if (!cafe) return res.status(404).json({ message: "Cafe not found" });
-    return res.json({ principalBalance: Number(cafe.cigarettePrincipalBalance || 0) });
+    const snapshot = await ensureCigaretteBalanceRolloverForCafe(cafeId);
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.json(snapshot);
   } catch (error) {
     return res.status(500).json({ message: error.message || "Server error" });
   }
@@ -194,13 +195,24 @@ exports.updateCigarettePrincipalBalance = async (req, res) => {
     if (!Number.isFinite(principalBalance) || principalBalance < 0) {
       return res.status(400).json({ message: "Principal balance must be a non-negative number" });
     }
+    const existing = await ensureCigaretteBalanceRolloverForCafe(cafeId);
+    if (!existing) return res.status(404).json({ message: "Cafe not found" });
     const cafe = await Cafe.findByIdAndUpdate(
       cafeId,
       { $set: { cigarettePrincipalBalance: Number(principalBalance.toFixed(2)) } },
       { new: true }
-    ).select("cigarettePrincipalBalance");
+    )
+      .select("cigarettePrincipalBalance cigarettePreviousDayBalance cigaretteBalanceRolloverDateIst")
+      .lean();
     if (!cafe) return res.status(404).json({ message: "Cafe not found" });
-    return res.json({ principalBalance: Number(cafe.cigarettePrincipalBalance || 0) });
+    const nextPrincipal = Number(cafe.cigarettePrincipalBalance || 0);
+    const previousDay = Number(cafe.cigarettePreviousDayBalance || 0);
+    return res.json({
+      principalBalance: Number(nextPrincipal.toFixed(2)),
+      previousDayBalance: Number(previousDay.toFixed(2)),
+      totalBalance: Number((nextPrincipal + previousDay).toFixed(2)),
+      rolloverDateIst: String(cafe.cigaretteBalanceRolloverDateIst || ""),
+    });
   } catch (error) {
     return res.status(500).json({ message: error.message || "Server error" });
   }

@@ -46,7 +46,7 @@ export function MobileTableOrderingSheet({
   const [notes, setNotes] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedCategory, setExpandedCategory] = useState(null);
+  const [expandedCategory, setExpandedCategory] = useState("__unset__");
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
   const [customerSearchLoading, setCustomerSearchLoading] = useState(false);
   const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
@@ -69,7 +69,7 @@ export function MobileTableOrderingSheet({
       setNotes("");
       setSelectedCategory("All");
       setSearchQuery("");
-      setExpandedCategory(null);
+      setExpandedCategory("__unset__");
       setCustomerSuggestions([]);
       setShowCustomerSuggestions(false);
       setIsCustomerSelected(Boolean(activeSessionOrder));
@@ -168,12 +168,13 @@ export function MobileTableOrderingSheet({
     return result;
   }, [categoryList, categoryMap, selectedCategory, searchQuery]);
 
-  // Default to the first category being expanded if none is currently selected
+  // Default to the first category being expanded on initial open only;
+  // allow the user to collapse all categories manually afterward.
   useEffect(() => {
-    if (displayedCategories.length > 0 && !expandedCategory && !searchQuery.trim()) {
+    if (isOpen && expandedCategory === "__unset__" && displayedCategories.length > 0 && !searchQuery.trim()) {
       setExpandedCategory(displayedCategories[0].name);
     }
-  }, [displayedCategories, expandedCategory, searchQuery]);
+  }, [isOpen, displayedCategories, expandedCategory, searchQuery]);
 
   // When filtering via the category dropdown, automatically open that category
   useEffect(() => {

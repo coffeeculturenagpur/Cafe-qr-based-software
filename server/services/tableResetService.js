@@ -2,11 +2,6 @@ const Table = require("../models/Table");
 const Order = require("../models/Order");
 
 const DAILY_RESET_HOUR = 7;
-const FOOD_ORDER_TYPE_FILTER = [
-  { orderType: "food" },
-  { orderType: { $exists: false } },
-  { orderType: null },
-];
 
 async function closeStaleTableOrders(cutoffDate) {
   return Order.updateMany(
@@ -14,7 +9,6 @@ async function closeStaleTableOrders(cutoffDate) {
       tableNumber: { $gte: 1 },
       status: { $nin: ["paid", "rejected"] },
       createdAt: { $lt: cutoffDate },
-      $or: FOOD_ORDER_TYPE_FILTER,
     },
     { $set: { status: "rejected" } }
   );
