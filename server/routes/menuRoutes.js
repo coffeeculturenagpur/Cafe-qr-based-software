@@ -30,6 +30,36 @@ router.patch(
   requireRole(['kitchen', 'cafe_admin', 'super_admin']),
   menuController.updateCigarettePrincipalBalance
 );
+router.get(
+  '/kitchen-stocks/:cafeId',
+  requireAuth,
+  requireRole(['kitchen', 'staff', 'cafe_admin', 'super_admin']),
+  menuController.getKitchenStocks
+);
+router.patch(
+  '/kitchen-stocks/:cafeId/principal',
+  requireAuth,
+  requireRole(['kitchen', 'cafe_admin', 'super_admin']),
+  menuController.updateKitchenPrincipalBalance
+);
+router.post(
+  '/kitchen-stocks/:cafeId/item',
+  requireAuth,
+  requireRole(['kitchen', 'cafe_admin', 'super_admin']),
+  menuController.createKitchenStockItem
+);
+router.patch(
+  '/kitchen-stocks/:cafeId/item',
+  requireAuth,
+  requireRole(['kitchen', 'cafe_admin', 'super_admin']),
+  menuController.updateKitchenStockItem
+);
+router.delete(
+  '/kitchen-stocks/:cafeId/item/:key',
+  requireAuth,
+  requireRole(['kitchen', 'cafe_admin', 'super_admin']),
+  menuController.deleteKitchenStockItem
+);
 router.get('/:cafeId', menuController.getMenuByCafe);
 
 //admin routes

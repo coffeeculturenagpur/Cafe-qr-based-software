@@ -23,8 +23,10 @@ const {
   buildCigaretteCategorySet,
   isCigaretteMenuItem,
   partitionResolvedItemsByType,
-  assertItemsMatchOrderType,
 } = require("../utils/cigarettes");
+const { assertNoOperatorKeys, toValidObjectId } = require("../utils/security");
+
+const inFlightOrderUpdates = new Set();
 const {
   getLastDailyResetAt,
   getTableSessionCutoff,
@@ -32,6 +34,10 @@ const {
 const {
   deductFromCigaretteBalances,
 } = require("../services/cigaretteBalanceService");
+const {
+  deductFromKitchenBalances,
+  deductKitchenStockForOrder,
+} = require("../services/kitchenStockService");
 
 function normalizePaymentMode(value, fallback = "cash") {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -347,6 +353,7 @@ async function findActiveTableFoodOrder(cafeId, tableNumber, { tableDoc = null }
   return Order.findOne({
     cafeId,
     tableNumber: Number(tableNumber),
+    orderType: { $ne: "cigarette" },
     status: { $nin: ["paid", "rejected"] },
     createdAt: { $gte: cutoff },
   }).sort({ createdAt: 1 });
@@ -696,10 +703,7 @@ exports.createOrder = async (req, res) => {
       addedItemsCount: resolvedItems.reduce((sum, item) => sum + Number(item?.qty || 0), 0),
     };
 
-    emitCafeEvent(order.cafeId, "NEW_ORDER", responsePayload);
-    if (emittedEvent === "ORDER_UPDATED") {
-      emitCafeEvent(order.cafeId, "ORDER_UPDATED", responsePayload);
-    }
+    emitCafeEvent(order.cafeId, emittedEvent === "ORDER_UPDATED" ? "ORDER_UPDATED" : "NEW_ORDER", responsePayload);
 
     try {
       await attachOrderToSession({
@@ -716,13 +720,14 @@ exports.createOrder = async (req, res) => {
 
     return res.status(responseStatus).json(responsePayload);
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.listOrdersByCafe = async (req, res) => {
   try {
-    const { cafeId } = req.params;
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
     if (!canAccessCafe(req.user, cafeId)) {
       return forbiddenTenant(res);
     }
@@ -816,7 +821,10 @@ exports.listOrdersByCafe = async (req, res) => {
       q.status = { $nin: ["paid", "rejected"] };
     }
 
-    const orders = await Order.find(q).sort({ createdAt: -1 }).lean();
+    const orders = await Order.find(q)
+      .sort({ createdAt: -1 })
+      .limit(scope === "history" || from || to ? 500 : 250)
+      .lean();
     let visibleOrders = orders;
     if (scope === "kitchen_live" && !from && !to && orders.length > 0) {
       const tables = await Table.find({ cafeId, isActive: true })
@@ -844,7 +852,7 @@ exports.listOrdersByCafe = async (req, res) => {
     });
     return res.json(normalizedOrders);
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -919,31 +927,40 @@ exports.getPopularMenuItemsByCafe = async (req, res) => {
 
 exports.listOrdersByTable = async (req, res) => {
   try {
-    const { cafeId, tableNumber } = req.params;
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(req.params.cafeId);
+    const { tableNumber } = req.params;
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
     if (!tableNumber) return res.status(400).json({ message: "tableNumber is required" });
     const token = req.query.t || req.query.tableToken || "";
     if (!verifyTableToken(cafeId, tableNumber, token)) {
       return res.status(403).json({ message: "Invalid table token" });
     }
-    const q = { cafeId, tableNumber: Number(tableNumber) };
     const vid = typeof req.query.visitId === "string" ? req.query.visitId.trim() : "";
-    if (vid) q.visitId = vid;
-    const orders = await Order.find(q).sort({ createdAt: -1 }).lean();
+    const sessionId = req.sessionId || "";
+    if (!vid && !sessionId) {
+      return res.status(400).json({ message: "visitId or active session is required" });
+    }
+    const q = { cafeId, tableNumber: Number(tableNumber) };
+    if (vid) {
+      q.visitId = vid;
+    } else {
+      q.sessionId = sessionId;
+    }
+    const orders = await Order.find(q).sort({ createdAt: -1 }).limit(100).lean();
     return res.json(orders);
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.listMyOrdersInCafe = async (req, res) => {
   try {
-    const { cafeId } = req.params;
+    const cafeId = toValidObjectId(req.params.cafeId);
     const tableNumber = req.query.tableNumber || req.query.table || "";
     const token = req.query.t || req.query.tableToken || "";
     const visitId = typeof req.query.visitId === "string" ? req.query.visitId.trim() : "";
 
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
     if (!tableNumber) return res.status(400).json({ message: "tableNumber is required" });
     if (!verifyTableToken(cafeId, tableNumber, token)) {
       return res.status(403).json({ message: "Invalid table token" });
@@ -967,6 +984,7 @@ exports.listMyOrdersInCafe = async (req, res) => {
 
     const orders = await Order.find(query)
       .sort({ createdAt: -1 })
+      .limit(100)
       .lean();
 
     await upsertSessionState({
@@ -978,7 +996,7 @@ exports.listMyOrdersInCafe = async (req, res) => {
 
     return res.json(orders);
   } catch (error) {
-    return res.status(error.status || 500).json({ message: error.message || "Server error", error });
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "Server error" });
   }
 };
 
@@ -1175,14 +1193,28 @@ exports.getOrderById = async (req, res) => {
 };
 
 exports.updateOrder = async (req, res) => {
+  const orderId = String(req.params.id || "").trim();
+  if (!orderId) return res.status(400).json({ message: "Order id is required" });
+  if (inFlightOrderUpdates.has(orderId)) {
+    return res.status(409).json({ message: "Order update already in progress; please retry" });
+  }
+  inFlightOrderUpdates.add(orderId);
   try {
-    const { status } = req.body;
-    const update = { ...req.body };
+    assertNoOperatorKeys(req.body || {});
+    const allowedKeys = ["status", "tableNumber", "paymentMode", "customerName", "phone", "notes", "items"];
+    const update = {};
+    for (const key of allowedKeys) {
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, key)) {
+        update[key] = req.body[key];
+      }
+    }
+
+    const { status } = update;
     if (status === "paid") {
       update.paidAt = new Date();
     }
 
-    const prev = await Order.findById(req.params.id);
+    const prev = await Order.findById(orderId);
     if (!prev) return res.status(404).json({ message: "Order not found" });
     if (!canAccessCafe(req.user, prev.cafeId)) {
       return forbiddenTenant(res);
@@ -1191,21 +1223,13 @@ exports.updateOrder = async (req, res) => {
     const prevStatus = prev.status;
     const prevTableNumber = Number(prev.tableNumber);
 
-    if (Object.prototype.hasOwnProperty.call(update, "source")) {
-      delete update.source;
-    }
-
-    if (Object.prototype.hasOwnProperty.call(update, "orderType")) {
-      delete update.orderType;
-    }
-
     if (Object.prototype.hasOwnProperty.call(update, "tableNumber")) {
       const rawTableNumber = update.tableNumber;
       const nextTableNumber = rawTableNumber === null || rawTableNumber === "" || typeof rawTableNumber === "undefined"
         ? null
         : Number(rawTableNumber);
-      if (nextTableNumber !== null && (!nextTableNumber || nextTableNumber < 1)) {
-        return res.status(400).json({ message: "tableNumber must be >= 1" });
+      if (nextTableNumber !== null && (!Number.isInteger(nextTableNumber) || nextTableNumber < 1)) {
+        return res.status(400).json({ message: "tableNumber must be an integer >= 1" });
       }
       if (nextTableNumber !== null) {
         const cafe = await Cafe.findById(prev.cafeId).lean();
@@ -1250,25 +1274,31 @@ exports.updateOrder = async (req, res) => {
 
     const prevOrderType =
       String(prev.orderType || "food").toLowerCase() === "cigarette" ? "cigarette" : "food";
+    const previousStatus = String(prev.status || "pending").toLowerCase();
 
     if (Object.prototype.hasOwnProperty.call(update, "status")) {
-      const previousStatus = String(prev.status || "pending").toLowerCase();
-      const nextStatus = String(update.status || "").toLowerCase();
+      const nextStatusVal = String(update.status || "").toLowerCase();
+      const allowedStatuses = new Set(["pending", "accepted", "baking", "preparing", "ready", "served", "paid", "rejected"]);
+      if (!allowedStatuses.has(nextStatusVal)) {
+        return res.status(400).json({ message: "Invalid order status" });
+      }
+      update.status = nextStatusVal;
       const normalizeProgressStatus = (value) => (value === "baking" ? "preparing" : value);
       const progressStatuses = ["pending", "accepted", "preparing", "ready", "served", "paid"];
       const previousIndex = progressStatuses.indexOf(normalizeProgressStatus(previousStatus));
-      const nextIndex = progressStatuses.indexOf(normalizeProgressStatus(nextStatus));
+      const nextIndex = progressStatuses.indexOf(normalizeProgressStatus(nextStatusVal));
 
-      if (["paid", "rejected"].includes(previousStatus) && nextStatus !== previousStatus) {
+      if (["paid", "rejected"].includes(previousStatus)) {
         return res.status(400).json({ message: "Paid or rejected orders cannot change status" });
       }
-      if (nextStatus !== "rejected" && previousIndex !== -1 && nextIndex !== -1 && nextIndex < previousIndex) {
+      if (nextStatusVal !== "rejected" && previousIndex !== -1 && nextIndex !== -1 && nextIndex < previousIndex) {
         return res.status(400).json({ message: "Order status cannot move backwards" });
       }
     }
 
+    let itemsAlreadyResolved = false;
     if (Array.isArray(update.items)) {
-      if (["paid", "rejected"].includes(String(prev.status || "").toLowerCase())) {
+      if (["paid", "rejected"].includes(previousStatus)) {
         return res.status(400).json({ message: "Paid or rejected orders cannot be edited" });
       }
       const { resolvedItems, menuMap, cigaretteCategorySet, subtotalAmount, discountAmount, taxAmount, totalAmount, principalAmount, profitAmount } =
@@ -1288,13 +1318,15 @@ exports.updateOrder = async (req, res) => {
       update.totalAmount = totalAmount;
       update.principalAmount = principalAmount;
       update.profitAmount = profitAmount;
+      itemsAlreadyResolved = true;
     }
 
-    if (prevOrderType === "cigarette" && String(update.status || "").toLowerCase() === "paid") {
+    const nextStatus = String(update.status || prev.status || "").toLowerCase();
+    if (prevOrderType === "cigarette" && nextStatus === "paid" && !itemsAlreadyResolved) {
       const normalizedPaidOrder = await buildResolvedOrderPayload(
         String(prev.cafeId),
-        (update.items || prev.items || []).map((item) => ({ menuItemId: item.menuItemId, qty: item.qty }))
-        , { allowUnavailable: true }
+        (prev.items || []).map((item) => ({ menuItemId: item.menuItemId, qty: item.qty })),
+        { allowUnavailable: true }
       );
       update.items = normalizedPaidOrder.resolvedItems;
       update.subtotalAmount = normalizedPaidOrder.subtotalAmount;
@@ -1306,31 +1338,51 @@ exports.updateOrder = async (req, res) => {
       update.profitAmount = Number(accounting.profit.toFixed(2));
     }
 
-    const previousStatus = String(prev.status || "").toLowerCase();
-    const nextStatus = String(update.status || prev.status || "").toLowerCase();
-    if (previousStatus !== "paid" && nextStatus === "paid") {
-      const paidCigaretteItems = await computePaidOrderCigaretteItems(
-        String(prev.cafeId),
-        update.items || prev.items
-      );
-      if (paidCigaretteItems.length > 0) {
-        await decrementCigaretteBalances(String(prev.cafeId), paidCigaretteItems);
-      }
+    const finalItems = update.items || prev.items;
+    let updatedKitchenStocks = null;
+
+    if ((nextStatus === "paid" || nextStatus === "served") && !prev.kitchenStockDeductedAt) {
+      update.kitchenStockDeductedAt = new Date();
     }
 
     applyOrderStatusTiming(update, prev);
 
-    let order;
-    try {
-      order = await Order.findByIdAndUpdate(req.params.id, update, { new: true });
-    } catch (error) {
-      throw error;
-    }
+    const order = await Order.findByIdAndUpdate(orderId, update, { new: true });
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
 
+    if (previousStatus !== "paid" && nextStatus === "paid") {
+      const paidCigaretteItems = await computePaidOrderCigaretteItems(
+        String(prev.cafeId),
+        finalItems
+      );
+      if (paidCigaretteItems.length > 0) {
+        await decrementCigaretteBalances(String(prev.cafeId), paidCigaretteItems);
+      }
+
+      const cigaretteTotal = paidCigaretteItems.reduce(
+        (sum, line) => sum + getCigaretteSalePrice(line) * Number(line?.qty || 0),
+        0
+      );
+      const explicitTotal = update.totalAmount ?? prev.totalAmount;
+      const orderTotal = Number.isFinite(Number(explicitTotal))
+        ? Number(explicitTotal)
+        : sumOrderLineSubtotal(finalItems);
+      const kitchenAmount = Number(Math.max(0, orderTotal - cigaretteTotal).toFixed(2));
+      if (kitchenAmount > 0) {
+        await deductFromKitchenBalances(String(prev.cafeId), kitchenAmount);
+      }
+    }
+
+    if ((nextStatus === "paid" || nextStatus === "served") && !prev.kitchenStockDeductedAt) {
+      updatedKitchenStocks = await deductKitchenStockForOrder(String(prev.cafeId), finalItems);
+    }
+
     emitCafeEvent(order.cafeId, "ORDER_UPDATED", order);
+    if (updatedKitchenStocks) {
+      emitCafeEvent(order.cafeId, "KITCHEN_STOCKS_UPDATED", updatedKitchenStocks);
+    }
 
     if (prevStatus !== order.status) {
       if (order.status === "ready") emitCafeEvent(order.cafeId, "ORDER_READY", order);
@@ -1347,7 +1399,9 @@ exports.updateOrder = async (req, res) => {
 
     return res.json(order);
   } catch (error) {
-    return res.status(error.status || 500).json({ message: error.message || "Server error", error });
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "Server error" });
+  } finally {
+    inFlightOrderUpdates.delete(orderId);
   }
 };
 

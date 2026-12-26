@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, MoreVertical, Receipt } from "lucide-react";
 import { getOrderStatusPalette } from "../../lib/orderStatusPalette";
 
@@ -101,7 +101,7 @@ export function TableStatusPad({
     }
     holdStartRef.current = null;
   };
-  const activeTables = buildTableStatusMap(groups);
+  const activeTables = useMemo(() => buildTableStatusMap(groups), [groups]);
   const highestActiveTable = activeTables.size ? Math.max(...activeTables.keys()) : 0;
   const displayCount = Math.max(DEFAULT_TABLE_COUNT, toPositiveNumber(totalTables) || 0, highestActiveTable);
 

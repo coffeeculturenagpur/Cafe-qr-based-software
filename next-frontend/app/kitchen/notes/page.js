@@ -71,7 +71,11 @@ export default function KitchenNotesPage() {
 
   useEffect(() => {
     if (!notesHydrated || !cafeId) return;
-    window.localStorage.setItem(`chef-customer-notes:${cafeId}`, JSON.stringify(customerNotes));
+    try {
+      window.localStorage.setItem(`chef-customer-notes:${cafeId}`, JSON.stringify(customerNotes));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [cafeId, customerNotes, notesHydrated]);
 
   const addCustomerNote = (event) => {
@@ -152,7 +156,7 @@ export default function KitchenNotesPage() {
     });
   }, [customerNotes, searchQuery, statusFilter]);
 
-  if (!authReady) {
+  if (!authReady || !token || (role && role !== "kitchen" && role !== "super_admin")) {
     return (
       <StaffShell
         title="Notes"

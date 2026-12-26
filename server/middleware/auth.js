@@ -35,7 +35,9 @@ exports.requireAuth = async (req, res, next) => {
     }
 
     const payload = jwt.verify(token, secret);
-    const user = await User.findById(payload.sub).select("role cafeId email username");
+    const user = await User.findById(payload.sub)
+      .select("role cafeId email username")
+      .lean();
     if (!user) return res.status(401).json({ message: "Invalid token" });
 
     req.user = {
@@ -47,8 +49,8 @@ exports.requireAuth = async (req, res, next) => {
     };
 
     return next();
-  } catch (error) {
-    return res.status(401).json({ message: "Unauthorized", error: error.message });
+  } catch {
+    return res.status(401).json({ message: "Unauthorized" });
   }
 };
 

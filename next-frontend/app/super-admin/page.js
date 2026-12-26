@@ -89,7 +89,8 @@ export default function SuperAdminPage() {
   const openCustomerUrl = async (cafeId) => {
     try {
       const data = await apiFetch(
-        `/api/qr/token?cafeId=${encodeURIComponent(cafeId)}&tableNumber=1`
+        `/api/qr/token?cafeId=${encodeURIComponent(cafeId)}&tableNumber=1`,
+        { headers: { ...authHeaders() } }
       );
       const token = data?.token;
       if (!token) throw new Error("Missing table token");
@@ -203,9 +204,10 @@ export default function SuperAdminPage() {
   }, [authReady, token, role]);
 
   useEffect(() => {
+    if (!authReady || !token || (role && role !== "super_admin")) return;
     loadAnalytics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyticsCafeId]);
+  }, [authReady, token, role, analyticsCafeId]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -365,7 +367,7 @@ export default function SuperAdminPage() {
     }
   };
 
-  if (!authReady) {
+  if (!authReady || !token || (role && role !== "super_admin")) {
     return (
       <StaffShell title="Super Admin" subtitle="Loading session…" contentClassName="mx-auto max-w-6xl">
         <AppLoading label="Loading" />

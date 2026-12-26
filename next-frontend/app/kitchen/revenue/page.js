@@ -278,7 +278,7 @@ export default function KitchenRevenuePage() {
     return sorted[0] || null;
   }, [todayAllOrders, cafeInfo, menuItems]);
 
-  if (!authReady) {
+  if (!authReady || !token || (role && role !== "kitchen" && role !== "super_admin")) {
     return (
       <StaffShell
         title="Revenue"

@@ -39,7 +39,7 @@ function joinCustomerIdentityRooms(socket) {
   }
 }
 
-function initSocket(httpServer) {
+function initSocket(httpServer, { isAllowedOrigin } = {}) {
   try {
     // Optional dependency: install `socket.io` to enable realtime.
     // If not installed, the app still runs (no-op realtime).
@@ -47,7 +47,16 @@ function initSocket(httpServer) {
     const { Server } = require("socket.io");
 
     io = new Server(httpServer, {
-      cors: { origin: "*", methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+      cors: {
+        origin: (origin, callback) => {
+          if (typeof isAllowedOrigin === "function") {
+            return callback(null, isAllowedOrigin(origin));
+          }
+          return callback(null, false);
+        },
+        credentials: true,
+        methods: ["GET", "POST"],
+      },
     });
 
     io.on("connection", (socket) => {
@@ -76,8 +85,8 @@ function initSocket(httpServer) {
           }
           return;
         }
-        // No token: guest PWA / customer live order updates (still room-scoped by cafeId only)
-        socket.join(`cafe:${String(cafeId)}`);
+        // Guest sockets receive order updates scoped by session:${sessionId} and customer:${customerId}
+        // instead of joining cafe-wide order broadcast rooms that carry other customers' PII.
       });
     });
 
@@ -125,7 +134,6 @@ function emitCafeEvent(cafeId, event, payload) {
     emitToRole(id, ROLE_ROOMS.kitchen, event, payload);
     emitToRole(id, ROLE_ROOMS.cafe_admin, event, payload);
     emitToRole(id, ROLE_ROOMS.super_admin, event, payload);
-    io.to(`cafe:${id}`).emit(event, payload);
     return;
   }
 
@@ -134,7 +142,6 @@ function emitCafeEvent(cafeId, event, payload) {
     emitToRole(id, ROLE_ROOMS.kitchen, event, payload);
     emitToRole(id, ROLE_ROOMS.cafe_admin, event, payload);
     emitToRole(id, ROLE_ROOMS.super_admin, event, payload);
-    io.to(`cafe:${id}`).emit(event, payload);
     return;
   }
 
@@ -145,11 +152,20 @@ function emitCafeEvent(cafeId, event, payload) {
     if (payload?.status && ["ready", "served", "paid", "rejected"].includes(payload.status)) {
       emitToRole(id, ROLE_ROOMS.staff, event, payload);
     }
-    io.to(`cafe:${id}`).emit(event, payload);
     return;
   }
 
-  io.to(`cafe:${id}`).emit(event, payload);
+  if (event === "KITCHEN_STOCKS_UPDATED") {
+    emitToRole(id, ROLE_ROOMS.kitchen, event, payload);
+    emitToRole(id, ROLE_ROOMS.cafe_admin, event, payload);
+    emitToRole(id, ROLE_ROOMS.super_admin, event, payload);
+    return;
+  }
+
+  emitToRole(id, ROLE_ROOMS.kitchen, event, payload);
+  emitToRole(id, ROLE_ROOMS.staff, event, payload);
+  emitToRole(id, ROLE_ROOMS.cafe_admin, event, payload);
+  emitToRole(id, ROLE_ROOMS.super_admin, event, payload);
 }
 
 module.exports = { initSocket, emitCafeEvent };

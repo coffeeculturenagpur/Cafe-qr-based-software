@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, Leaf, Star, Search, MapPin, Sparkles, Clock, Heart, Plus } from "lucide-react";
-import { apiFetch } from "../../../lib/api";
+import { apiFetch, sanitizeHttpUrl } from "../../../lib/api";
+import { getMenuWithCache } from "../../../lib/menuClient";
 import { setCssVarsFromCafe } from "../../../lib/theme";
 import { playAddToCart } from "../../../lib/sounds";
 import { Button } from "../../../components/ui/Button";
@@ -70,9 +71,13 @@ export default function MenuPage() {
 
   const persistCart = (nextCart) => {
     if (!cafeId || !tableNumber) return;
-    localStorage.setItem(cartKey(cafeId, tableNumber), JSON.stringify(nextCart));
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("qrdine-cart-updated"));
+    try {
+      localStorage.setItem(cartKey(cafeId, tableNumber), JSON.stringify(nextCart));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("qrdine-cart-updated"));
+      }
+    } catch {
+      // Ignore storage quota/access errors
     }
   };
 
@@ -81,7 +86,7 @@ export default function MenuPage() {
     async function load() {
       try {
         setLoading(true);
-        const data = await apiFetch(`/api/menu/${cafeId}`);
+        const data = await getMenuWithCache(cafeId);
         if (!cancelled) setItems(Array.isArray(data) ? data : []);
       } catch (e) {
         if (!cancelled) setError(e.message || "Failed to load menu");
@@ -271,7 +276,9 @@ export default function MenuPage() {
               <div
                 className="relative h-36 w-full bg-slate-100 sm:h-40"
                 style={{
-                  backgroundImage: cafe?.brandImageUrl ? `url(${cafe.brandImageUrl})` : "none",
+                  backgroundImage: sanitizeHttpUrl(cafe?.brandImageUrl, { allowRelative: true })
+                    ? `url(${JSON.stringify(sanitizeHttpUrl(cafe?.brandImageUrl, { allowRelative: true }))})`
+                    : "none",
                   backgroundSize: "cover",
                   backgroundPosition: "center",
                 }}

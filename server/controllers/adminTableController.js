@@ -3,17 +3,15 @@ const Cafe = require("../models/Cafe");
 const Table = require("../models/Table");
 const { signTableToken } = require("../utils/tableToken");
 
-function getCafeIdFromRequest(req) {
-  if (req.user?.role === "super_admin") {
-    return req.query.cafeId || req.body.cafeId || null;
-  }
-  return req.user?.cafeId || null;
-}
+const { toValidObjectId } = require("../utils/security");
+const { getCafeIdFromRequest } = require("../utils/tenant");
+
+const MAX_TABLES_PER_CAFE = 200;
 
 exports.listTables = async (req, res) => {
   try {
-    const cafeId = getCafeIdFromRequest(req);
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(getCafeIdFromRequest(req));
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
 
     const tables = await Table.find({ cafeId, isActive: true })
       .sort({ tableNumber: 1 })
@@ -25,18 +23,18 @@ exports.listTables = async (req, res) => {
 
     return res.json(withTokens);
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.createTable = async (req, res) => {
   try {
-    const cafeId = getCafeIdFromRequest(req);
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(getCafeIdFromRequest(req));
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
 
     const tableNumber = Number(req.body.tableNumber);
-    if (!tableNumber || tableNumber < 1) {
-      return res.status(400).json({ message: "tableNumber must be >= 1" });
+    if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > MAX_TABLES_PER_CAFE) {
+      return res.status(400).json({ message: `tableNumber must be an integer between 1 and ${MAX_TABLES_PER_CAFE}` });
     }
 
     const cafe = await Cafe.findById(cafeId);
@@ -69,21 +67,21 @@ exports.createTable = async (req, res) => {
       tableToken: signTableToken(cafeId, tableNumber),
     });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.generateTables = async (req, res) => {
   try {
-    const cafeId = getCafeIdFromRequest(req);
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(getCafeIdFromRequest(req));
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
 
     const cafe = await Cafe.findById(cafeId);
     if (!cafe) return res.status(404).json({ message: "Cafe not found" });
 
     const requestedCount = Number(req.body.numberOfTables || cafe.numberOfTables || 0);
-    if (!requestedCount || requestedCount < 1) {
-      return res.status(400).json({ message: "numberOfTables must be >= 1" });
+    if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > MAX_TABLES_PER_CAFE) {
+      return res.status(400).json({ message: `numberOfTables must be an integer between 1 and ${MAX_TABLES_PER_CAFE}` });
     }
 
     if (cafe.numberOfTables !== requestedCount) {
@@ -121,37 +119,36 @@ exports.generateTables = async (req, res) => {
     }));
     return res.json({ created: toCreate.length, total: withTokens.length, tables: withTokens });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.deleteTable = async (req, res) => {
   try {
-    const cafeId = getCafeIdFromRequest(req);
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(getCafeIdFromRequest(req));
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
 
-    const { id } = req.params;
-    const table = await Table.findOne({ _id: id, cafeId });
+    const id = toValidObjectId(req.params.id);
+    if (!id) return res.status(400).json({ message: "Invalid table id" });
+    const table = await Table.findOneAndDelete({ _id: id, cafeId }).select("_id").lean();
     if (!table) return res.status(404).json({ message: "Table not found" });
-
-    await Table.deleteOne({ _id: id, cafeId });
 
     return res.json({ message: "Table deleted" });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.deleteAllTables = async (req, res) => {
   try {
-    const cafeId = getCafeIdFromRequest(req);
-    if (!cafeId) return res.status(400).json({ message: "cafeId is required" });
+    const cafeId = toValidObjectId(getCafeIdFromRequest(req));
+    if (!cafeId) return res.status(400).json({ message: "Valid cafeId is required" });
 
     await Table.deleteMany({ cafeId });
     await Cafe.findByIdAndUpdate(cafeId, { numberOfTables: 0 });
 
     return res.json({ message: "All tables deleted" });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };

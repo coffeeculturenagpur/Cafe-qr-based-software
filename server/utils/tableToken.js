@@ -1,11 +1,17 @@
 const crypto = require("crypto");
 
+let ephemeralSecret = null;
+
 function getSecret() {
-  return (
-    process.env.TABLE_QR_SECRET ||
-    process.env.JWT_SECRET ||
-    "dev-insecure-change-me"
-  );
+  const configured = process.env.TABLE_QR_SECRET || process.env.JWT_SECRET;
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("TABLE_QR_SECRET or JWT_SECRET must be set in production");
+  }
+  if (!ephemeralSecret) {
+    ephemeralSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return ephemeralSecret;
 }
 
 function base64Url(buffer) {

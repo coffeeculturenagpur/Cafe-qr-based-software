@@ -2,8 +2,16 @@ const mongoose = require("mongoose");
 const MenuItem = require("../models/MenuItem");
 const Cafe = require("../models/Cafe");
 const { buildCigaretteCategorySet, isCigaretteCategory } = require("../utils/cigarettes");
-const { canAccessCafe, forbiddenTenant } = require("../utils/tenant");
+const { canAccessCafe, forbiddenTenant, getCafeIdFromRequest: resolveTenantCafeId } = require("../utils/tenant");
+const { assertNoOperatorKeys, sanitizeHttpUrl } = require("../utils/security");
 const { ensureCigaretteBalanceRolloverForCafe } = require("../services/cigaretteBalanceService");
+const {
+  ensureKitchenBalanceRolloverForCafe,
+  getKitchenStocksSnapshot,
+  updateKitchenStockEntry,
+  addCustomKitchenStockItem,
+  deleteKitchenStockEntry,
+} = require("../services/kitchenStockService");
 
 let parse = null;
 try {
@@ -37,12 +45,51 @@ const getCafeIdFromRequest = (req) => {
   return req.params?.cafeId || req.query?.cafeId || req.body?.cafeId || null;
 };
 
-const getCafeIdForWrite = (req) => {
-  if (req.user?.role === "super_admin") {
-    return req.body?.cafeId || req.query?.cafeId || req.params?.cafeId || null;
+const getCafeIdForWrite = (req) => resolveTenantCafeId(req);
+
+function pickAllowedMenuItemFields(body = {}, { partial = false } = {}) {
+  assertNoOperatorKeys(body);
+  const out = {};
+  if (typeof body.name === "string" || !partial) {
+    out.name = String(body.name || "").trim();
   }
-  return req.user?.cafeId || req.body?.cafeId || req.query?.cafeId || null;
-};
+  if (typeof body.description === "string") {
+    out.description = body.description.trim();
+  }
+  if (typeof body.category === "string" || !partial) {
+    out.category = String(body.category || "").trim();
+  }
+  if (typeof body.price !== "undefined") {
+    const parsedPrice = Number(body.price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      const err = new Error("Price must be a valid non-negative number");
+      err.status = 400;
+      throw err;
+    }
+    out.price = Number(parsedPrice.toFixed(2));
+  }
+  if (typeof body.type === "string" && ["veg", "non-veg", "customer-insights"].includes(body.type)) {
+    out.type = body.type;
+  }
+  if (typeof body.isAvailable !== "undefined") {
+    out.isAvailable = Boolean(body.isAvailable);
+  }
+  if (typeof body.isSpecial !== "undefined") {
+    out.isSpecial = Boolean(body.isSpecial);
+  }
+  if (typeof body.image === "string") {
+    out.image = sanitizeHttpUrl(body.image, { allowRelative: true });
+  }
+  if (typeof body.stockQty !== "undefined") {
+    const q = Number(body.stockQty);
+    if (Number.isFinite(q) && q >= 0) out.stockQty = q;
+  }
+  if (typeof body.costPrice !== "undefined") {
+    const c = Number(body.costPrice);
+    if (Number.isFinite(c) && c >= 0) out.costPrice = c;
+  }
+  return out;
+}
 
 async function getCigaretteCategorySetForCafe(cafeId) {
   const cafe = await Cafe.findById(cafeId).select("cigaretteCategories").lean();
@@ -218,6 +265,93 @@ exports.updateCigarettePrincipalBalance = async (req, res) => {
   }
 };
 
+exports.getKitchenStocks = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const snapshot = await getKitchenStocksSnapshot(cafeId);
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
+exports.updateKitchenPrincipalBalance = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+
+    const updates = {};
+    if (req.body?.principalBalance !== undefined && req.body?.principalBalance !== null) {
+      const principalBalance = Number(req.body.principalBalance);
+      if (!Number.isFinite(principalBalance) || principalBalance < 0) {
+        return res.status(400).json({ message: "Principal amount must be a non-negative number" });
+      }
+      updates.kitchenPrincipalBalance = Number(principalBalance.toFixed(2));
+    }
+    if (req.body?.eggPerOmelette !== undefined && req.body?.eggPerOmelette !== null) {
+      const eggPerOmelette = Number(req.body.eggPerOmelette);
+      if (!Number.isFinite(eggPerOmelette) || eggPerOmelette < 0.5) {
+        return res.status(400).json({ message: "Egg count per omelette must be at least 0.5" });
+      }
+      updates.kitchenEggPerOmelette = Number(eggPerOmelette.toFixed(2));
+    }
+
+    const existing = await ensureKitchenBalanceRolloverForCafe(cafeId);
+    if (!existing) return res.status(404).json({ message: "Cafe not found" });
+
+    if (Object.keys(updates).length > 0) {
+      await Cafe.findByIdAndUpdate(cafeId, { $set: updates });
+    }
+    const snapshot = await getKitchenStocksSnapshot(cafeId);
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
+exports.createKitchenStockItem = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const snapshot = await addCustomKitchenStockItem(cafeId, req.body || {});
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.status(201).json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
+exports.updateKitchenStockItem = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const snapshot = await updateKitchenStockEntry(cafeId, req.body || {});
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
+exports.deleteKitchenStockItem = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const snapshot = await deleteKitchenStockEntry(cafeId, req.params.key);
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
 // Add a new item
 exports.adddMenuItem = async (req, res) => {
   try {
@@ -225,13 +359,18 @@ exports.adddMenuItem = async (req, res) => {
     if (!rawCafeId) return res.status(400).json({ message: "cafeId is required" });
     const cafeId = toValidObjectId(rawCafeId);
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
 
-    const newItem = new MenuItem({ ...req.body, cafeId });
+    const payload = pickAllowedMenuItemFields(req.body || {}, { partial: false });
+    if (!payload.name || !payload.category || payload.price === undefined) {
+      return res.status(400).json({ message: "name, category, and price are required" });
+    }
+    const newItem = new MenuItem({ ...payload, cafeId });
     await newItem.save();
     return res.status(201).json(newItem);
   } catch (error) {
     console.error("adddMenuItem error:", error);
-    return res.status(500).json({ message: error.message || "Server error", error: error.message });
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "Server error" });
   }
 };
 
@@ -242,17 +381,21 @@ exports.updateMenuItem = async (req, res) => {
     if (!rawCafeId) return res.status(400).json({ message: "cafeId is required" });
     const cafeId = toValidObjectId(rawCafeId);
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const itemId = toValidObjectId(req.params.id);
+    if (!itemId) return res.status(400).json({ message: "Invalid item id" });
 
+    const payload = pickAllowedMenuItemFields(req.body || {}, { partial: true });
     const updatedItem = await MenuItem.findOneAndUpdate(
-      { _id: req.params.id, cafeId },
-      { ...req.body, cafeId },
-      { new: true }
+      { _id: itemId, cafeId },
+      { $set: { ...payload, cafeId } },
+      { new: true, runValidators: true }
     );
     if (!updatedItem) return res.status(404).json({ message: "Item not found" });
     return res.json(updatedItem);
   } catch (error) {
     console.error("updateMenuItem error:", error);
-    return res.status(500).json({ message: error.message || "Server error", error: error.message });
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "Server error" });
   }
 };
 
@@ -263,13 +406,16 @@ exports.deleteMenuItem = async (req, res) => {
     if (!rawCafeId) return res.status(400).json({ message: "cafeId is required" });
     const cafeId = toValidObjectId(rawCafeId);
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const itemId = toValidObjectId(req.params.id);
+    if (!itemId) return res.status(400).json({ message: "Invalid item id" });
 
-    const deleted = await MenuItem.findOneAndDelete({ _id: req.params.id, cafeId });
+    const deleted = await MenuItem.findOneAndDelete({ _id: itemId, cafeId });
     if (!deleted) return res.status(404).json({ message: "Item not found" });
     return res.json({ message: "Item deleted successfully" });
   } catch (error) {
     console.error("deleteMenuItem error:", error);
-    return res.status(500).json({ message: error.message || "Server error", error: error.message });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -279,15 +425,18 @@ exports.toggleAvailability = async (req, res) => {
     if (!rawCafeId) return res.status(400).json({ message: "cafeId is required" });
     const cafeId = toValidObjectId(rawCafeId);
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const itemId = toValidObjectId(req.params.id);
+    if (!itemId) return res.status(400).json({ message: "Invalid item id" });
 
-    const item = await MenuItem.findOne({ _id: req.params.id, cafeId });
+    const item = await MenuItem.findOne({ _id: itemId, cafeId });
     if (!item) return res.status(404).json({ message: "Item not found" });
     item.isAvailable = !item.isAvailable;
     await item.save();
     return res.json(item);
   } catch (error) {
     console.error("toggleAvailability error:", error);
-    return res.status(500).json({ message: error.message || "Server error", error: error.message });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 

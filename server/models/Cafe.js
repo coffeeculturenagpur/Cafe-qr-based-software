@@ -44,6 +44,40 @@ const cafeSchema = new mongoose.Schema(
     cigarettePreviousDayBalance: { type: Number, default: 0 },
     /** YYYY-MM-DD in IST (Asia/Kolkata) marking the latest completed rollover date. */
     cigaretteBalanceRolloverDateIst: { type: String, default: "", trim: true },
+    /** Current day's kitchen stocks principal float (resets to 0 at 00:00 IST after rollover). */
+    kitchenPrincipalBalance: { type: Number, default: 0 },
+    /** Read-only carryover from previous day's remaining kitchen principal; deducted first. */
+    kitchenPreviousDayBalance: { type: Number, default: 0 },
+    /** YYYY-MM-DD in IST marking the latest completed kitchen stocks rollover date. */
+    kitchenBalanceRolloverDateIst: { type: String, default: "", trim: true },
+    /** Configurable egg count deducted per omelette order (default 2 eggs). */
+    kitchenEggPerOmelette: { type: Number, default: 2, min: 0.5 },
+    /** Kitchen Stocks inventory (beverages, ingredients, and consumables). */
+    kitchenStockItems: {
+      type: [
+        new mongoose.Schema(
+          {
+            key: { type: String, required: true, trim: true },
+            unitsRemaining: { type: Number, default: 0, min: 0 },
+            lowStockThreshold: { type: Number, default: 0, min: 0 },
+            friesPackSizeKg: { type: Number, default: 1.5 },
+            name: { type: String, default: "", trim: true },
+            group: { type: String, default: "consumable", trim: true },
+            unitLabel: { type: String, default: "units", trim: true },
+            packName: { type: String, default: "unit", trim: true },
+            unitsPerPack: { type: Number, default: 1, min: 0.01 },
+            isCustom: { type: Boolean, default: false },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    /** Keys of built-in Kitchen Stock catalog items hidden/removed by staff. */
+    kitchenHiddenStockKeys: {
+      type: [{ type: String, trim: true }],
+      default: [],
+    },
     /** Admin-managed ordered list of category names shown in the kitchen quick-order grid */
     quickOrderCategories: {
       type: [{ type: String, trim: true }],

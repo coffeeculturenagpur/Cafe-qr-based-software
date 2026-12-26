@@ -17,7 +17,9 @@ async function getUserFromSocketToken(token) {
   if (!jwt || !token || !process.env.JWT_SECRET) return null;
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(payload.sub).select("role cafeId email username");
+    const user = await User.findById(payload.sub)
+      .select("role cafeId email username")
+      .lean();
     if (!user) return null;
     return {
       id: String(user._id),

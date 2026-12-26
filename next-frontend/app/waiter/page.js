@@ -28,6 +28,8 @@ import {
   getPrinterPreferences,
   executeThermalPrint,
 } from "../../lib/thermalPrint";
+import { escapeHtml } from "../../lib/receiptHtml";
+import { getCafeWithCache } from "../../lib/cafeClient";
 import { ChevronDown, X, Printer } from "lucide-react";
 
 function upsertOrder(list, order) {
@@ -114,18 +116,18 @@ export default function WaiterPage() {
       window.location.href = "/waiter/login";
       return;
     }
-    if (role && role !== "staff") {
+    if (role && role !== "staff" && role !== "super_admin") {
       window.location.href = "/waiter/login";
     }
   }, [authReady, token, role]);
 
   const load = useCallback(async () => {
-    if (!cafeId) return;
+    if (!cafeId || !token) return;
     setLoading(true);
     setError("");
     try {
       const qs = ordersTodayQueryString();
-      const list = await apiFetch(`/api/orders/${cafeId}?${qs}`, { headers: { ...(token ? authHeaders() : {}) } });
+      const list = await apiFetch(`/api/orders/${cafeId}?${qs}`, { headers: { ...authHeaders() } });
       const normalizedList = Array.isArray(list) ? list : [];
       setTodayOrders(normalizedList);
       setOrders(filterWaiterLiveOrders(normalizedList));
@@ -137,15 +139,15 @@ export default function WaiterPage() {
   }, [cafeId, token]);
 
   useEffect(() => {
-    if (cafeId) load();
-  }, [cafeId, load]);
+    if (authReady && token && cafeId) load();
+  }, [authReady, token, cafeId, load]);
 
   useEffect(() => {
     let cancelled = false;
     const loadCafe = async () => {
-      if (!cafeId) return;
+      if (!cafeId || !authReady || !token) return;
       try {
-        const data = await apiFetch(`/api/cafe/${cafeId}`);
+        const data = await getCafeWithCache(cafeId);
         if (!cancelled) setCafeInfo(data || null);
       } catch {
         if (!cancelled) setCafeInfo(null);
@@ -155,7 +157,7 @@ export default function WaiterPage() {
     return () => {
       cancelled = true;
     };
-  }, [cafeId]);
+  }, [cafeId, authReady, token]);
 
   useEffect(() => {
     if (!cafeId) return;
@@ -262,25 +264,25 @@ export default function WaiterPage() {
   }, []);
 
   const downloadReceiptPdfBrowser = (order) => {
-    const itemsRows = order.items
+    const itemsRows = (Array.isArray(order.items) ? order.items : [])
       .map(
         (it) => `
           <tr>
-            <td class="item-name">${it.name}</td>
-            <td class="qty">${it.qty}</td>
+            <td class="item-name">${escapeHtml(it.name || "Item")}</td>
+            <td class="qty">${Number(it.qty || 0)}</td>
             <td class="price">INR ${(Number(it.price || 0) * Number(it.qty || 0)).toFixed(2)}</td>
           </tr>
         `
       )
       .join("");
 
-    const orderIdShort = String(order._id).slice(-6);
+    const orderIdShort = String(order._id || "").slice(-6);
     const createdAt = order.createdAt ? new Date(order.createdAt).toLocaleString() : new Date().toLocaleString();
     const updatedAt = order.updatedAt ? new Date(order.updatedAt).toLocaleString() : createdAt;
     const hasLaterAdditions =
       Boolean(order.updatedAt && order.createdAt) &&
       new Date(order.updatedAt).getTime() - new Date(order.createdAt).getTime() > 60 * 1000;
-    const lineSum = order.items.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+    const lineSum = (Array.isArray(order.items) ? order.items : []).reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
     const hasServerPricing = typeof order.subtotalAmount === "number" && typeof order.taxAmount === "number";
     const taxRate = Number(cafeInfo?.taxPercent || 0);
     const discountType = cafeInfo?.discountType || "percent";
@@ -296,6 +298,16 @@ export default function WaiterPage() {
     const cafeName = cafeInfo?.name || "QRDine";
     const billLogo = new URL("/tcc-logo.png", window.location.origin).href;
     const orderNote = typeof order?.notes === "string" ? order.notes.trim() : "";
+    const safeOrderIdShort = escapeHtml(orderIdShort);
+    const safeCafeName = escapeHtml(cafeName);
+    const safeTableNumber = escapeHtml(order.tableNumber || "Walk-in");
+    const safeCustomerName = escapeHtml(order.customerName || "Guest");
+    const safePhone = escapeHtml(order.phone || "-");
+    const safeCreatedAt = escapeHtml(createdAt);
+    const safeUpdatedAt = escapeHtml(updatedAt);
+    const safeOrderNote = escapeHtml(orderNote);
+    const safePayment = escapeHtml(String(order.paymentMode || "cash").toUpperCase());
+    const safeStatus = escapeHtml(String(order.status || "pending").toUpperCase());
 
     const html = `
       <!doctype html>
@@ -303,7 +315,7 @@ export default function WaiterPage() {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <title>Receipt #${orderIdShort}</title>
+          <title>Receipt #${safeOrderIdShort}</title>
           <style>
             @page {
               size: 80mm auto;
@@ -486,16 +498,16 @@ export default function WaiterPage() {
         </head>
         <body>
           <img class="logo" src="${billLogo}" alt="The Coffee Culture logo" />
-          <div class="cafe-name">${cafeName}</div>
+          <div class="cafe-name">${safeCafeName}</div>
           <h1>Final Bill</h1>
           <div class="center">--------------------------------</div>
           <div class="meta">
-            <div>Order: #${orderIdShort}</div>
-            <div>Table: ${order.tableNumber}</div>
-            <div>Customer: ${order.customerName || "Guest"}</div>
-            <div>Phone: ${order.phone || "-"}</div>
-            <div>Opened: ${createdAt}</div>
-            <div>Last updated: ${updatedAt}</div>
+            <div>Order: #${safeOrderIdShort}</div>
+            <div>Table: ${safeTableNumber}</div>
+            <div>Customer: ${safeCustomerName}</div>
+            <div>Phone: ${safePhone}</div>
+            <div>Opened: ${safeCreatedAt}</div>
+            <div>Last updated: ${safeUpdatedAt}</div>
             <div>Bill type: Combined final bill</div>
           </div>
           ${hasLaterAdditions ? `
@@ -535,15 +547,15 @@ export default function WaiterPage() {
               <span>INR ${total.toFixed(2)}</span>
             </div>
           </div>
-          ${orderNote ? `
+          ${safeOrderNote ? `
             <div class="note-box">
               <div class="note-title">Order note</div>
-              <div class="note-text">${orderNote}</div>
+              <div class="note-text">${safeOrderNote}</div>
             </div>
           ` : ""}
           <div class="footer">
-            <div>Payment: ${String(order.paymentMode || "cash").toUpperCase()}</div>
-            <div>Status: ${String(order.status || "pending").toUpperCase()}</div>
+            <div>Payment: ${safePayment}</div>
+            <div>Status: ${safeStatus}</div>
             <div>Generated by Coffee Culture</div>
           </div>
         </body>
@@ -605,7 +617,7 @@ export default function WaiterPage() {
 
   const motionInitial = mounted && !reducedMotion ? { opacity: 0, y: 10 } : false;
 
-  if (!authReady) {
+  if (!authReady || !token || (role && role !== "staff" && role !== "super_admin")) {
     return (
       <StaffShell title="Waiter dashboard" subtitle="Loading…">
         <AppLoading label="Authenticating" />

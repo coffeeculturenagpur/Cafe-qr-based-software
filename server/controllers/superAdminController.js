@@ -3,9 +3,15 @@ const Cafe = require("../models/Cafe");
 const Order = require("../models/Order");
 const User = require("../models/User");
 
+const { toValidObjectId } = require("../utils/security");
+
 exports.getOverview = async (req, res) => {
   try {
-    const cafeId = req.query.cafeId || null;
+    const rawCafeId = req.query.cafeId ? String(req.query.cafeId).trim() : "";
+    const cafeId = rawCafeId ? toValidObjectId(rawCafeId) : null;
+    if (rawCafeId && !cafeId) {
+      return res.status(400).json({ message: "Invalid cafeId" });
+    }
     const cafeMatch = cafeId ? { _id: new mongoose.Types.ObjectId(cafeId) } : {};
     const orderMatch = cafeId ? { cafeId: new mongoose.Types.ObjectId(cafeId) } : {};
 
@@ -78,14 +84,19 @@ exports.getOverview = async (req, res) => {
 
     return res.json({ cafes: overview });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 exports.getAnalytics = async (req, res) => {
   try {
-    const cafeId = req.query.cafeId || null;
-    const days = Math.min(90, Math.max(7, Number(req.query.days || 30)));
+    const rawCafeId = req.query.cafeId ? String(req.query.cafeId).trim() : "";
+    const cafeId = rawCafeId ? toValidObjectId(rawCafeId) : null;
+    if (rawCafeId && !cafeId) {
+      return res.status(400).json({ message: "Invalid cafeId" });
+    }
+    const parsedDays = Number(req.query.days);
+    const days = Math.min(90, Math.max(7, Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30));
     const start = new Date();
     start.setDate(start.getDate() - days);
     start.setHours(0, 0, 0, 0);
@@ -128,6 +139,6 @@ exports.getAnalytics = async (req, res) => {
       rangeDays: days,
     });
   } catch (error) {
-    return res.status(500).json({ message: "Server error", error });
+    return res.status(500).json({ message: "Server error" });
   }
 };

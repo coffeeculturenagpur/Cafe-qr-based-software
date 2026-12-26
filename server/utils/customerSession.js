@@ -29,9 +29,13 @@ function signCustomerToken({ customerId, req, secret }) {
 
 function verifyCustomerToken({ req, token, secret }) {
   if (!secret) return { status: 500, message: "JWT secret not configured" };
-  const payload = jwt.verify(token, secret);
-  if (payload.aud !== "customer") return { status: 401, message: "Invalid session" };
-  return { payload };
+  try {
+    const payload = jwt.verify(token, secret);
+    if (payload.aud !== "customer") return { status: 401, message: "Invalid session" };
+    return { payload };
+  } catch {
+    return { status: 401, message: "Invalid or expired session" };
+  }
 }
 
 module.exports = {

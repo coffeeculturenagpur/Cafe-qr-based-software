@@ -3,33 +3,45 @@ const USER_KEY = "qrdine:user";
 
 const getStore = () => {
   if (typeof window === "undefined") return null;
-  return window.sessionStorage || null;
+  try {
+    return window.sessionStorage || null;
+  } catch {
+    return null;
+  }
 };
 
 export function getToken() {
   if (typeof window === "undefined") return null;
-  const store = getStore();
-  if (store) {
-    const sessionToken = store.getItem(TOKEN_KEY);
-    if (sessionToken) return sessionToken;
+  try {
+    const store = getStore();
+    if (store) {
+      const sessionToken = store.getItem(TOKEN_KEY);
+      if (sessionToken) return sessionToken;
+    }
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
   }
-  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token) {
   if (typeof window === "undefined") return;
-  const store = getStore();
-  if (store) store.setItem(TOKEN_KEY, token);
-  // Avoid cross-tab logout by not sharing tokens in localStorage
-  localStorage.removeItem(TOKEN_KEY);
+  try {
+    const store = getStore();
+    if (store) store.setItem(TOKEN_KEY, token);
+    // Avoid cross-tab logout by not sharing tokens in localStorage
+    window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Ignore storage quota/access errors
+  }
 }
 
 export function getUser() {
   if (typeof window === "undefined") return null;
-  const store = getStore();
-  const raw = (store && store.getItem(USER_KEY)) || localStorage.getItem(USER_KEY);
-  if (!raw) return null;
   try {
+    const store = getStore();
+    const raw = (store && store.getItem(USER_KEY)) || window.localStorage.getItem(USER_KEY);
+    if (!raw) return null;
     return JSON.parse(raw);
   } catch {
     return null;
@@ -38,21 +50,29 @@ export function getUser() {
 
 export function setUser(user) {
   if (typeof window === "undefined") return;
-  const store = getStore();
-  if (store) store.setItem(USER_KEY, JSON.stringify(user || null));
-  // Avoid cross-tab user overwrite
-  localStorage.removeItem(USER_KEY);
+  try {
+    const store = getStore();
+    if (store) store.setItem(USER_KEY, JSON.stringify(user || null));
+    // Avoid cross-tab user overwrite
+    window.localStorage.removeItem(USER_KEY);
+  } catch {
+    // Ignore storage quota/access errors
+  }
 }
 
 export function clearToken() {
   if (typeof window === "undefined") return;
-  const store = getStore();
-  if (store) {
-    store.removeItem(TOKEN_KEY);
-    store.removeItem(USER_KEY);
+  try {
+    const store = getStore();
+    if (store) {
+      store.removeItem(TOKEN_KEY);
+      store.removeItem(USER_KEY);
+    }
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(USER_KEY);
+  } catch {
+    // Ignore storage access errors
   }
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
 }
 
 export function authHeaders() {

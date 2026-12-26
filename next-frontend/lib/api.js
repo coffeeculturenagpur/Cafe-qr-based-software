@@ -7,11 +7,28 @@ export function getApiBaseUrl() {
   return API_BASE_URL.replace(/\/$/, "");
 }
 
+export function sanitizeHttpUrl(raw, { allowRelative = false } = {}) {
+  const val = String(raw || "").trim();
+  if (!val) return "";
+  if (/[\u0000-\u001F\u007F]/.test(val)) return "";
+  if (allowRelative && val.startsWith("/") && !val.startsWith("//")) {
+    return val;
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 export async function apiFetch(path, options = {}) {
   const baseUrl = getApiBaseUrl();
   // If NEXT_PUBLIC_API_BASE_URL isn't provided, fall back to relative URLs.
   // In local dev this pairs with Next rewrites to proxy /api/* to the backend.
-  const url = path.startsWith("http") ? path : `${baseUrl}${path}`;
+  const isAbsoluteUrl = /^https?:\/\//i.test(path);
+  const url = isAbsoluteUrl ? path : `${baseUrl}${path}`;
 
   const {
     timeoutMs: explicitTimeoutMs,
@@ -55,7 +72,8 @@ export async function apiFetch(path, options = {}) {
     res = await fetch(url, {
       ...fetchOptions,
       signal: controller.signal,
-      credentials: fetchOptions.credentials ?? "include",
+      credentials:
+        fetchOptions.credentials ?? (isAbsoluteUrl && typeof window !== "undefined" && !url.startsWith(window.location.origin) ? "same-origin" : "include"),
       headers: {
         ...(shouldSetJsonContentType ? { "Content-Type": "application/json" } : {}),
         ...(fetchOptions.headers || {}),
@@ -76,13 +94,18 @@ export async function apiFetch(path, options = {}) {
   let data = null;
 
   if (text) {
-    if (contentType.includes("application/json")) {
+    try {
       data = JSON.parse(text);
-    } else {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = { message: text.startsWith("<!DOCTYPE") || text.startsWith("<html") ? `Non-JSON response from ${url}` : text };
+    } catch {
+      if (contentType.includes("application/json")) {
+        data = { message: "Invalid JSON response from server" };
+      } else {
+        data = {
+          message:
+            text.startsWith("<!DOCTYPE") || text.startsWith("<html")
+              ? `Non-JSON response from ${url}`
+              : text,
+        };
       }
     }
   }

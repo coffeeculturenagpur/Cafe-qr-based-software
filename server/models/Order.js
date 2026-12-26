@@ -85,11 +85,16 @@ const orderSchema = new mongoose.Schema(
     servedAt: { type: Date, default: null },
     acceptToServeMs: { type: Number, default: null, min: 0 },
     paidAt: { type: Date, default: null },
+    kitchenStockDeductedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
+orderSchema.index({ createdAt: -1 });
 orderSchema.index({ cafeId: 1, createdAt: -1 });
+orderSchema.index({ cafeId: 1, paidAt: -1 });
+orderSchema.index({ cafeId: 1, phone: 1 });
+orderSchema.index({ status: 1, tableNumber: 1, createdAt: 1 });
 orderSchema.index({ cafeId: 1, orderType: 1, status: 1, createdAt: -1 });
 orderSchema.index({ cafeId: 1, tableNumber: 1, status: 1, createdAt: 1 });
 orderSchema.index({ cafeId: 1, tableNumber: 1, visitId: 1 });

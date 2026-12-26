@@ -14,7 +14,7 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import { apiFetch, getApiBaseUrl } from "../../../lib/api";
+import { apiFetch, getApiBaseUrl, sanitizeHttpUrl } from "../../../lib/api";
 import { getEnvCustomerAppUrl } from "../../../lib/customerAppUrl";
 import { TableQrCode } from "../../../components/admin/TableQrCode";
 import { isOrderInLocalToday, ordersTodayQueryString } from "../../../lib/staffOrderRange";
@@ -33,6 +33,7 @@ import { AppLoading } from "../../../components/AppLoading";
 import { primeCafeCache } from "../../../lib/cafeClient";
 import { invalidateMenuCache, primeMenuCache } from "../../../lib/menuClient";
 import { CigarettePanel } from "../../../components/staff/CigarettePanel";
+import { KitchenStocksPanel } from "../../../components/staff/KitchenStocksPanel";
 import { filterCigaretteMenuItems, resolveCigaretteCategories } from "../../../lib/cigaretteMenu";
 
 function upsertById(list, item) {
@@ -423,12 +424,16 @@ export default function AdminMenuPage() {
   const isCafeAssetUploading =
     showcaseUploading || cafeLogoUploading || cafeBrandUploading || cafeUpiUploading || nonSmokingUploading;
 
+  const customerDirectoryOpenRef = useRef(false);
+
   const effectiveCustomerBase = useMemo(() => {
-    const fromForm = (cafeForm.customerOrderBaseUrl || "").trim().replace(/\/$/, "");
-    if (fromForm) return fromForm;
+    const rawFromForm = (cafeForm.customerOrderBaseUrl || "").trim().replace(/\/$/, "");
+    const safeFromForm = rawFromForm ? sanitizeHttpUrl(rawFromForm, { allowRelative: false }).replace(/\/$/, "") : "";
+    if (safeFromForm) return safeFromForm;
     const env = getEnvCustomerAppUrl();
-    if (env) return env;
-    return (windowOrigin || "").replace(/\/$/, "");
+    const safeEnv = env ? sanitizeHttpUrl(env, { allowRelative: false }).replace(/\/$/, "") : "";
+    if (safeEnv) return safeEnv;
+    return sanitizeHttpUrl(windowOrigin || "", { allowRelative: false }).replace(/\/$/, "");
   }, [cafeForm.customerOrderBaseUrl, windowOrigin]);
 
   const requireLogin = useCallback((redirectOnFail = true) => {
@@ -1589,7 +1594,11 @@ export default function AdminMenuPage() {
   }, [loadOrders, tablesCafeId]);
 
   useEffect(() => {
-    if (!authReady || !tablesCafeId) return;
+    customerDirectoryOpenRef.current = customerDirectoryOpen;
+  }, [customerDirectoryOpen]);
+
+  useEffect(() => {
+    if (!authReady || !tablesCafeId || !getToken()) return;
     const socket = connectCafeSocket(tablesCafeId);
     setOrdersSocket("connecting");
 
@@ -1610,7 +1619,7 @@ export default function AdminMenuPage() {
         return copy;
       });
       setCustomerDirectory((prev) => {
-        if (!customerDirectoryOpen) return prev;
+        if (!customerDirectoryOpenRef.current) return prev;
         return buildCustomerDirectory([payload, ...prev]);
       });
     };
@@ -1627,7 +1636,7 @@ export default function AdminMenuPage() {
       socket.off("ORDER_PAID", onOrder);
       socket.disconnect();
     };
-  }, [authReady, customerDirectoryOpen, tablesCafeId]);
+  }, [authReady, tablesCafeId]);
 
   const createItem = async (e) => {
     e.preventDefault();
@@ -1906,9 +1915,9 @@ export default function AdminMenuPage() {
     }
   };
 
-  if (!authReady) {
+  if (!authReady || !getToken() || (role && role !== "cafe_admin" && role !== "super_admin")) {
     return (
-      <StaffShell title="Menu management" subtitle="Loading sessionâ€¦" contentClassName="mx-auto max-w-6xl">
+      <StaffShell title="Menu management" subtitle="Loading session…" contentClassName="mx-auto max-w-6xl">
         <AppLoading label="Loading" />
       </StaffShell>
     );
@@ -2989,16 +2998,24 @@ export default function AdminMenuPage() {
                 </div>
 
                 {tablesCafeId ? (
-                  <CigarettePanel
-                    cafeId={tablesCafeId}
-                    token={getToken()}
-                    cafeInfo={cafeInfo || cafeForm}
-                    canCreate
-                    canMarkPaid
-                    canManagePrincipal
-                    canResetPrincipal
-                    variant="admin"
-                  />
+                  <div className="space-y-6">
+                    <KitchenStocksPanel
+                      cafeId={tablesCafeId}
+                      token={getToken()}
+                      canManagePrincipal
+                      variant="admin"
+                    />
+                    <CigarettePanel
+                      cafeId={tablesCafeId}
+                      token={getToken()}
+                      cafeInfo={cafeInfo || cafeForm}
+                      canCreate
+                      canMarkPaid
+                      canManagePrincipal
+                      canResetPrincipal
+                      variant="admin"
+                    />
+                  </div>
                 ) : (
                   <div className="text-sm text-slate-600">Select a cafe to manage cigarette orders.</div>
                 )}

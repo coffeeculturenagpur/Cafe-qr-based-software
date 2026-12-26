@@ -38,7 +38,12 @@ function parseCookieHeader(header) {
     const [name, ...rest] = chunk.split("=");
     const key = String(name || "").trim();
     if (!key) continue;
-    parsed[key] = decodeURIComponent(rest.join("=").trim());
+    const rawVal = rest.join("=").trim();
+    try {
+      parsed[key] = decodeURIComponent(rawVal);
+    } catch {
+      parsed[key] = rawVal;
+    }
   }
 
   return parsed;

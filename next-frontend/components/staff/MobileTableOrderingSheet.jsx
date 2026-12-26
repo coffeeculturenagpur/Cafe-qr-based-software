@@ -60,10 +60,18 @@ export function MobileTableOrderingSheet({
   const cafeId = cafeInfo?._id ? String(cafeInfo._id) : "";
   const activeSessionOrder = existingOrders.length > 0 ? existingOrders[0] : null;
   const isTableSessionLocked = Boolean(activeSessionOrder);
+  const lastOpenedSessionKeyRef = useRef("");
 
-  // Reset form when table opens (or pre-fill locked session customer if occupied)
+  // Reset form only when opening the sheet or switching to a different table.
+  // Keep in-progress item quantities intact if socket updates refresh existingOrders on the open table.
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      lastOpenedSessionKeyRef.current = "";
+      return;
+    }
+    const tableKey = `${String(cafeId)}:${String(tableNumber || "")}`;
+    if (lastOpenedSessionKeyRef.current !== tableKey) {
+      lastOpenedSessionKeyRef.current = tableKey;
       setQuantities({});
       setCustomerName(activeSessionOrder?.customerName || "");
       setPhone(activeSessionOrder?.phone || "");
@@ -77,8 +85,12 @@ export function MobileTableOrderingSheet({
       setErrorMsg("");
       setConfirmedOrder(null);
       setShowExistingOrders(true);
+    } else if (activeSessionOrder) {
+      setCustomerName((prev) => prev || activeSessionOrder.customerName || "");
+      setPhone((prev) => prev || activeSessionOrder.phone || "");
+      setIsCustomerSelected(true);
     }
-  }, [isOpen, tableNumber, activeSessionOrder?._id]);
+  }, [isOpen, cafeId, tableNumber, activeSessionOrder]);
 
   // Lock body scroll while open on mobile
   useEffect(() => {

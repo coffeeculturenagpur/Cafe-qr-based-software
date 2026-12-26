@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "./api";
 import { getTableSession, setTableSession } from "./tableSession";
 import { fetchSessionRestore } from "./sessionRestore";
@@ -14,6 +14,8 @@ export function useTableGuard({
 }) {
   const [status, setStatus] = useState("checking");
   const [error, setError] = useState("");
+  const redirectToRef = useRef(redirectTo);
+  redirectToRef.current = redirectTo;
 
   useEffect(() => {
     if (!cafeId) return;
@@ -22,8 +24,8 @@ export function useTableGuard({
     const hasToken = Boolean(token);
 
     if (!hasTable || !hasToken) {
-      if (session?.tableNumber && session?.token && redirectTo) {
-        router.replace(redirectTo(session.tableNumber, session.token));
+      if (session?.tableNumber && session?.token && redirectToRef.current) {
+        router.replace(redirectToRef.current(session.tableNumber, session.token));
         return;
       }
 
@@ -36,9 +38,9 @@ export function useTableGuard({
           const restored = await fetchSessionRestore(cafeId);
           if (cancelled) return;
           const tableContext = restored?.tableContext;
-          if (tableContext?.tableNumber && tableContext?.token && redirectTo) {
+          if (tableContext?.tableNumber && tableContext?.token && redirectToRef.current) {
             setTableSession(cafeId, tableContext.tableNumber, tableContext.token);
-            router.replace(redirectTo(tableContext.tableNumber, tableContext.token));
+            router.replace(redirectToRef.current(tableContext.tableNumber, tableContext.token));
             return;
           }
           setStatus("error");
@@ -81,8 +83,8 @@ export function useTableGuard({
         setStatus("ok");
       } catch (e) {
         if (cancelled) return;
-        if (session?.tableNumber && session?.token && redirectTo) {
-          router.replace(redirectTo(session.tableNumber, session.token));
+        if (session?.tableNumber && session?.token && redirectToRef.current) {
+          router.replace(redirectToRef.current(session.tableNumber, session.token));
           return;
         }
         setStatus("error");
@@ -93,7 +95,7 @@ export function useTableGuard({
     return () => {
       cancelled = true;
     };
-  }, [cafeId, tableNumber, token, router, redirectTo]);
+  }, [cafeId, tableNumber, token, router]);
 
   return { status, error };
 }

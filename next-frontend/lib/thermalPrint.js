@@ -1,6 +1,7 @@
 // Thermal ESC/POS and Mobile Printing Utilities for QR Dine / Coffee Culture
 
 import { LOGO_ESCPOS_BASE64 } from "./logoEscPos";
+import { sanitizeHttpUrl } from "./api";
 
 const ESC = "\x1b";
 const GS = "\x1d";
@@ -635,9 +636,10 @@ export function printViaRawBT(order, cafeInfo, options = {}) {
  * Print order via a local or remote Webhook endpoint.
  */
 export async function printViaWebhook(order, cafeInfo, options = {}) {
-  const webhookUrl = options.webhookUrl || localStorage.getItem(STORAGE_KEY_WEBHOOK_URL);
+  const rawWebhookUrl = options.webhookUrl || (typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY_WEBHOOK_URL) : "");
+  const webhookUrl = sanitizeHttpUrl(rawWebhookUrl, { allowRelative: false });
   if (!webhookUrl) {
-    throw new Error("No print webhook URL configured. Please set a webhook URL in printer settings.");
+    throw new Error("Invalid or missing print webhook URL. Please configure a valid http/https webhook URL in printer settings.");
   }
 
   const escposData = buildEscPosBuffer(order, cafeInfo, options);

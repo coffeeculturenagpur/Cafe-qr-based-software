@@ -19,4 +19,11 @@ function forbiddenTenant(res) {
   return res.status(403).json({ message: "Forbidden: cannot access this cafe" });
 }
 
-module.exports = { canAccessCafe, forbiddenTenant };
+function getCafeIdFromRequest(req) {
+  if (req.user?.role === "super_admin") {
+    return req.body?.cafeId || req.query?.cafeId || req.params?.cafeId || null;
+  }
+  return req.user?.cafeId || null;
+}
+
+module.exports = { canAccessCafe, forbiddenTenant, getCafeIdFromRequest };

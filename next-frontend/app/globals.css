@@ -274,10 +274,6 @@ body {
   }
 }
 
-.kitchen-order-attention {
-  animation: orderBlink 1.15s ease-in-out infinite;
-}
-
 @keyframes kitchenOrderAttention {
   0%, 100% {
     transform: scale(1);

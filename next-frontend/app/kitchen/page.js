@@ -36,7 +36,6 @@ import {
   formatOrderServedAt,
 } from "../../lib/orderTiming";
 import { TableStatusPad } from "../../components/staff/TableStatusPad";
-import { CigarettePanel } from "../../components/staff/CigarettePanel";
 import { MobileTableOrderingSheet } from "../../components/staff/MobileTableOrderingSheet";
 import { MobilePrintModal } from "../../components/staff/MobilePrintModal";
 import {
@@ -46,6 +45,7 @@ import {
 } from "../../lib/thermalPrint";
 import {
   ChevronDown,
+  AlertTriangle,
   ClipboardList,
   QrCode,
   X,
@@ -67,6 +67,7 @@ import {
   canonicalizeQuickOrderCategory,
   resolveQuickOrderCategories,
 } from "../../lib/quickOrderCategories";
+import { escapeHtml } from "../../lib/receiptHtml";
 import { isCigaretteMenuItem } from "../../lib/cigaretteMenu";
 
 function formatKitchenPhone(phone) {
@@ -188,6 +189,7 @@ export default function KitchenPage() {
   const [alertVariant, setAlertVariant] = useState("warn");
   const [menuItems, setMenuItems] = useState([]);
   const [cigarettePrincipalBalance, setCigarettePrincipalBalance] = useState(null);
+  const [lowStockReminders, setLowStockReminders] = useState([]);
   const [popularMenuItems, setPopularMenuItems] = useState([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState("");
@@ -601,7 +603,7 @@ export default function KitchenPage() {
       setError("");
       setMenuError("");
       try {
-        const [liveList, cafeData, menuData, popularItemsData, cigarettePrincipal] =
+        const [liveList, cafeData, menuData, popularItemsData, cigarettePrincipal, kitchenStocksData] =
           await Promise.all([
             // Use server-time scoped query so the reset is independent of device clock.
             apiFetch(`/api/orders/${cafeId}?scope=kitchen_live`, {
@@ -620,6 +622,9 @@ export default function KitchenPage() {
             apiFetch(`/api/menu/cigarette-principal/${cafeId}`, {
               headers: { ...(token ? authHeaders() : {}) },
             }).catch(() => null),
+            apiFetch(`/api/menu/kitchen-stocks/${cafeId}`, {
+              headers: { ...(token ? authHeaders() : {}) },
+            }).catch(() => null),
           ]);
         const normalizedLiveList = Array.isArray(liveList) ? liveList : [];
         setOrders(filterKitchenLiveOrders(normalizedLiveList));
@@ -629,6 +634,9 @@ export default function KitchenPage() {
           cigarettePrincipal && Number.isFinite(Number(cigarettePrincipal.totalBalance ?? cigarettePrincipal.principalBalance))
             ? Number(cigarettePrincipal.totalBalance ?? cigarettePrincipal.principalBalance)
             : null,
+        );
+        setLowStockReminders(
+          Array.isArray(kitchenStocksData?.lowStockReminders) ? kitchenStocksData.lowStockReminders : [],
         );
         setPopularMenuItems(
           Array.isArray(popularItemsData) ? popularItemsData : [],
@@ -651,14 +659,14 @@ export default function KitchenPage() {
       window.location.href = "/chef/login";
       return;
     }
-    if (role && role !== "kitchen") {
+    if (role && role !== "kitchen" && role !== "super_admin") {
       window.location.href = "/chef/login";
     }
   }, [authReady, token, role]);
 
   useEffect(() => {
-    if (cafeId) loadKitchenData();
-  }, [cafeId, loadKitchenData]);
+    if (authReady && token && cafeId) loadKitchenData();
+  }, [authReady, token, cafeId, loadKitchenData]);
 
   useEffect(() => {
     if (!cafeId || typeof window === "undefined") return;
@@ -766,14 +774,21 @@ export default function KitchenPage() {
       }
       merge(order);
     };
+    const onKitchenStocksUpdated = (snapshot) => {
+      if (Array.isArray(snapshot?.lowStockReminders)) {
+        setLowStockReminders(snapshot.lowStockReminders);
+      }
+    };
     socket.on("NEW_ORDER", onNewOrder);
     socket.on("ORDER_UPDATED", merge);
+    socket.on("KITCHEN_STOCKS_UPDATED", onKitchenStocksUpdated);
 
     return () => {
       pendingAlertOrderIdsRef.current.clear();
       stopKitchenOrderAlertLoop();
       socket.off("NEW_ORDER", onNewOrder);
       socket.off("ORDER_UPDATED", merge);
+      socket.off("KITCHEN_STOCKS_UPDATED", onKitchenStocksUpdated);
       socket.off("JOIN_ERROR");
       socket.disconnect();
     };
@@ -1084,10 +1099,21 @@ export default function KitchenPage() {
         : (subtotal * discountValue) / 100;
     const total = hasServerPricing ? Number(order.totalAmount || 0) : Math.max(0, subtotal + tax - discount);
     const orderNote = typeof order?.notes === "string" ? order.notes.trim() : "";
+    const safeCafeName = escapeHtml(cafeName);
+    const safeOrderIdShort = escapeHtml(orderIdShort);
+    const safeTableText = escapeHtml(order.tableNumber || "Walk-in");
+    const safeCustomerName = escapeHtml(order.customerName || "Guest");
+    const safeRawPhone = escapeHtml(order.phone || "No phone number");
+    const safeCustomerPhone = escapeHtml(formatKitchenPhone(order.phone));
+    const safeCreatedAt = escapeHtml(createdAt);
+    const safeUpdatedAt = escapeHtml(updatedAt);
+    const safeOrderNote = escapeHtml(orderNote);
+    const safePayMode = escapeHtml(payMode);
+    const safeOrderStatus = escapeHtml(String(order.status || "pending").toUpperCase());
 
     const itemsRows = items.map(it => `
       <tr>
-        <td class="item-name">${String(it.name || "Item")}</td>
+        <td class="item-name">${escapeHtml(String(it.name || "Item"))}</td>
         <td class="qty">${Number(it.qty || 1)}</td>
         <td class="price">INR ${(Number(it.price || 0) * Number(it.qty || 1)).toFixed(2)}</td>
       </tr>
@@ -1095,7 +1121,7 @@ export default function KitchenPage() {
 
     const kitchenRowsHtml = items.map(it => `
       <tr>
-        <td style="padding: 6px 0; font-size: 18px; font-weight: bold; width: 80%;">${String(it.name || "Item")}</td>
+        <td style="padding: 6px 0; font-size: 18px; font-weight: bold; width: 80%;">${escapeHtml(String(it.name || "Item"))}</td>
         <td style="padding: 6px 0; text-align: right; font-size: 18px; font-weight: bold; width: 20%; white-space: nowrap;">x ${Number(it.qty || 1)}</td>
       </tr>
     `).join("");
@@ -1106,7 +1132,7 @@ export default function KitchenPage() {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <title>${isBoth ? `Print Bills #${orderIdShort}` : isChefBill ? `KOT #${orderIdShort}` : `Receipt #${orderIdShort}`}</title>
+          <title>${isBoth ? `Print Bills #${safeOrderIdShort}` : isChefBill ? `KOT #${safeOrderIdShort}` : `Receipt #${safeOrderIdShort}`}</title>
           <style>
             @page {
               size: 80mm auto;
@@ -1330,11 +1356,11 @@ export default function KitchenPage() {
               <span class="tag">Chef Copy</span>
             </div>
             <div class="meta">
-              <div>Order: #${orderIdShort}</div>
-              <div>Table: ${order.tableNumber || "Walk-in"}</div>
-              <div>Customer: ${String(order.customerName || "Guest")}</div>
-              <div>Phone: ${String(order.phone || "No phone number")}</div>
-              <div>Time: ${new Date().toLocaleTimeString()}</div>
+              <div>Order: #${safeOrderIdShort}</div>
+              <div>Table: ${safeTableText}</div>
+              <div>Customer: ${safeCustomerName}</div>
+              <div>Phone: ${safeRawPhone}</div>
+              <div>Time: ${escapeHtml(new Date().toLocaleTimeString())}</div>
             </div>
             <div class="divider"></div>
             <table>
@@ -1349,10 +1375,10 @@ export default function KitchenPage() {
               </tbody>
             </table>
             <div class="divider"></div>
-            ${orderNote ? `
+            ${safeOrderNote ? `
               <div class="note-box">
                 <div class="note-title">Order note</div>
-                <div class="note-text">${orderNote}</div>
+                <div class="note-text">${safeOrderNote}</div>
               </div>
               <div class="divider"></div>
             ` : ""}
@@ -1362,16 +1388,16 @@ export default function KitchenPage() {
           <!-- ═══════════ CUSTOMER COPY ═══════════ -->
           <section id="customer-section" class="customer-copy" ${isBoth ? 'style="display: none;"' : ""}>
           <img class="logo" src="${billLogo}" alt="The Coffee Culture logo" />
-          <div class="cafe-name">${cafeName}</div>
+          <div class="cafe-name">${safeCafeName}</div>
           <h1>Final Bill</h1>
           <div class="center"><span class="tag">Customer Copy</span></div>
           <div class="meta">
-            <div>Order: #${orderIdShort}</div>
-            <div>Table: ${order.tableNumber || "Walk-in"}</div>
-            <div>Customer: ${order.customerName || "Guest"}</div>
-            <div>Phone: ${formatKitchenPhone(order.phone)}</div>
-            <div>Opened: ${createdAt}</div>
-            <div>Last updated: ${updatedAt}</div>
+            <div>Order: #${safeOrderIdShort}</div>
+            <div>Table: ${safeTableText}</div>
+            <div>Customer: ${safeCustomerName}</div>
+            <div>Phone: ${safeCustomerPhone}</div>
+            <div>Opened: ${safeCreatedAt}</div>
+            <div>Last updated: ${safeUpdatedAt}</div>
             <div>Bill type: Customer final bill</div>
           </div>
           <div class="divider"></div>
@@ -1405,15 +1431,15 @@ export default function KitchenPage() {
               <span>INR ${total.toFixed(2)}</span>
             </div>
           </div>
-          ${orderNote ? `
+          ${safeOrderNote ? `
             <div class="note-box">
               <div class="note-title">Order note</div>
-              <div class="note-text">${orderNote}</div>
+              <div class="note-text">${safeOrderNote}</div>
             </div>
           ` : ""}
           <div class="footer">
-            <div>Payment: ${payMode}</div>
-            <div>Status: ${String(order.status || "pending").toUpperCase()}</div>
+            <div>Payment: ${safePayMode}</div>
+            <div>Status: ${safeOrderStatus}</div>
             <div>Thank you for visiting!</div>
           </div>
           </section>
@@ -1424,7 +1450,7 @@ export default function KitchenPage() {
 
             function triggerKotPrint() {
               currentStep = 1;
-              document.title = "KOT #${orderIdShort}";
+              document.title = ${JSON.stringify(`KOT #${orderIdShort}`)};
               var kotEl = document.getElementById("kot-section");
               var custEl = document.getElementById("customer-section");
               var labelEl = document.getElementById("step-label");
@@ -1443,7 +1469,7 @@ export default function KitchenPage() {
 
             function triggerCustomerPrint() {
               currentStep = 2;
-              document.title = "Final Bill #${orderIdShort}";
+              document.title = ${JSON.stringify(`Final Bill #${orderIdShort}`)};
               var kotEl = document.getElementById("kot-section");
               var custEl = document.getElementById("customer-section");
               var labelEl = document.getElementById("step-label");
@@ -1847,7 +1873,7 @@ export default function KitchenPage() {
   const motionInitial =
     mounted && !reducedMotion ? { opacity: 0, y: 10 } : false;
 
-  if (!authReady) {
+  if (!authReady || !token || (role && role !== "kitchen" && role !== "super_admin")) {
     return (
       <StaffShell
         title="Chef dashboard"
@@ -1878,6 +1904,36 @@ export default function KitchenPage() {
       contentClassName="w-full max-w-none pb-10"
     >
       <div className="space-y-6">
+        {lowStockReminders.length > 0 ? (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Low Stock Refill Reminders ({lowStockReminders.length})</span>
+              </div>
+              <Link
+                href="/kitchen/stocks"
+                className="text-xs font-black text-orange-700 hover:underline dark:text-orange-300"
+              >
+                Manage Stocks →
+              </Link>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {lowStockReminders.map((rem) => (
+                <span
+                  key={rem.key}
+                  className="inline-flex items-center rounded-md border border-amber-200 bg-white/90 px-2.5 py-1 text-xs font-bold text-amber-900 dark:border-amber-800/60 dark:bg-slate-900 dark:text-amber-200"
+                >
+                  {rem.message} ({rem.unitsRemaining} {rem.unitLabel})
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {/* ── Mobile View: Default Tables View directly on open ── */}
         <div className="block lg:hidden">
           <TableStatusPad

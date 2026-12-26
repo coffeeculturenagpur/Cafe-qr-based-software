@@ -109,6 +109,7 @@ test("deductFromCigaretteBalances deducts Previous Day Amount first, then overfl
 test("createStaffOrder reserves table for cigarette orders and updateOrder deducts only cigarette total on paid", async () => {
   const originalCafeFindById = Cafe.findById;
   const originalCafeFindOneAndUpdate = Cafe.findOneAndUpdate;
+  const originalCafeFindByIdAndUpdate = Cafe.findByIdAndUpdate;
   const originalMenuItemFind = MenuItem.find;
   const originalTableFindOne = Table.findOne;
   const originalTableFindOneAndUpdate = Table.findOneAndUpdate;
@@ -128,6 +129,10 @@ test("createStaffOrder reserves table for cigarette orders and updateOrder deduc
     cigarettePrincipalBalance: 1000,
     cigarettePreviousDayBalance: 50,
     cigaretteBalanceRolloverDateIst: getIstDateKey(new Date()),
+    kitchenPrincipalBalance: 1000,
+    kitchenPreviousDayBalance: 0,
+    kitchenBalanceRolloverDateIst: getIstDateKey(new Date()),
+    kitchenStockItems: [],
   };
   const tableUpdates = [];
   let createdOrderPayload = null;
@@ -145,6 +150,22 @@ test("createStaffOrder reserves table for cigarette orders and updateOrder deduc
         }
         if (update.$inc && typeof update.$inc.cigarettePrincipalBalance === "number") {
           cafeState.cigarettePrincipalBalance += update.$inc.cigarettePrincipalBalance;
+        }
+        if (update.$set && typeof update.$set.kitchenPreviousDayBalance === "number") {
+          cafeState.kitchenPreviousDayBalance = update.$set.kitchenPreviousDayBalance;
+        }
+        if (update.$inc && typeof update.$inc.kitchenPrincipalBalance === "number") {
+          cafeState.kitchenPrincipalBalance += update.$inc.kitchenPrincipalBalance;
+        }
+        return { ...cafeState };
+      },
+    }),
+  });
+  Cafe.findByIdAndUpdate = (id, update) => ({
+    select: () => ({
+      lean: async () => {
+        if (update?.$set?.kitchenStockItems) {
+          cafeState.kitchenStockItems = update.$set.kitchenStockItems;
         }
         return { ...cafeState };
       },
@@ -237,6 +258,7 @@ test("createStaffOrder reserves table for cigarette orders and updateOrder deduc
   } finally {
     Cafe.findById = originalCafeFindById;
     Cafe.findOneAndUpdate = originalCafeFindOneAndUpdate;
+    Cafe.findByIdAndUpdate = originalCafeFindByIdAndUpdate;
     MenuItem.find = originalMenuItemFind;
     Table.findOne = originalTableFindOne;
     Table.findOneAndUpdate = originalTableFindOneAndUpdate;

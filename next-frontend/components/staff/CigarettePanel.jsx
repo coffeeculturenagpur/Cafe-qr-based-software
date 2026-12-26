@@ -77,6 +77,7 @@ export function CigarettePanel({
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("ORDER_PAID", onOrderPaid);
+      socket.disconnect();
     };
   }, [cafeId, token, load]);
 

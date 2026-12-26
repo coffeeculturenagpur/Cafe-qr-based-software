@@ -14,6 +14,17 @@ const memory = {
   expiries: new Map(),
 };
 
+const sweepTimer = setInterval(() => {
+  const cutoff = Date.now();
+  for (const [k, exp] of memory.expiries.entries()) {
+    if (exp <= cutoff) {
+      memory.expiries.delete(k);
+      memory.values.delete(k);
+    }
+  }
+}, 5 * 60 * 1000);
+if (typeof sweepTimer.unref === "function") sweepTimer.unref();
+
 function now() {
   return Date.now();
 }

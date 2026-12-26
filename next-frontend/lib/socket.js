@@ -10,6 +10,7 @@ export function connectCafeSocket(cafeId) {
   const token = typeof window !== "undefined" ? getToken() : null;
   const socket = io(baseUrl, {
     transports: ["websocket", "polling"],
+    withCredentials: true,
     auth: token ? { token } : {},
   });
 

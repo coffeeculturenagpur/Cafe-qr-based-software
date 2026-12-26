@@ -239,10 +239,14 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
 
   useEffect(() => {
     if (!authReady) return;
+    if (!token) {
+      window.location.href = backHref || "/login";
+      return;
+    }
     if (roleGate && user?.role && user.role !== roleGate && user.role !== "super_admin") {
       window.location.href = backHref || "/";
     }
-  }, [authReady, roleGate, user?.role, backHref]);
+  }, [authReady, token, roleGate, user?.role, backHref]);
 
   useEffect(() => {
     const now = new Date();
@@ -355,7 +359,8 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
       } else if (res.status === "need_prompt") {
         setPrintModalOrder(order);
       }
-    } catch {
+    } catch (e) {
+      setError(e?.message || "Direct print unavailable; choose a print option.");
       setPrintModalOrder(order);
     }
   };
@@ -381,7 +386,7 @@ export default function StaffOrderHistory({ title, backHref, roleGate, dashboard
     <History className="h-5 w-5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
   );
 
-  if (!authReady) {
+  if (!authReady || !token || (roleGate && user?.role && user.role !== roleGate && user.role !== "super_admin")) {
     return (
       <StaffShell title={title} titleIcon={titleIcon} contentClassName="mx-auto max-w-5xl">
         <AppLoading label="Loading" />

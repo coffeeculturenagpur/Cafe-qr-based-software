@@ -25,7 +25,14 @@ const { initSessionStore, getSessionStoreMode } = require('./services/sessionSto
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
 const envOrigins = (process.env.CORS_ORIGINS || "")
   .split(",")
   .map((o) => o.trim())
@@ -67,10 +74,10 @@ app.use((req, res, next) => {
   ensureSessionId(req, res);
   next();
 });
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 const server = http.createServer(app);
-initSocket(server);
+initSocket(server, { isAllowedOrigin });
 
 // Routes
 app.use('/api/menu', menuRoutes);
@@ -87,25 +94,6 @@ app.use('/api/admin/media', adminMediaRoutes);
 app.use('/api/admin/cafe', adminCafeRoutes);
 app.use('/api/qr', qrRoutes);
 
-// Keep API failures JSON-shaped so the frontend never receives Express's HTML 404 page.
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api/')) {
-    return res.status(404).json({ message: `API route not found: ${req.method} ${req.path}` });
-  }
-  return next();
-});
-
-// Global error handling middleware
-app.use((err, req, res, next) => {
-  console.error("Unhandled server error:", err);
-  if (res.headersSent) return next(err);
-  const status = err.status || err.statusCode || 500;
-  return res.status(status).json({
-    message: err.message || "Internal Server Error",
-    error: err.message || "Internal Server Error",
-  });
-});
-
 // Health check
 app.get('/healthz', (req, res) => {
   res.status(200).json({
@@ -119,6 +107,24 @@ app.get('/', (req, res) => {
   res.send('Restaurant backend running');
 });
 
+// Keep API failures JSON-shaped so the frontend never receives Express's HTML 404 page.
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ message: `API route not found: ${req.method} ${req.path}` });
+  }
+  return next();
+});
+
+// Global error handling middleware
+app.use((err, req, res, next) => {
+  console.error("Unhandled server error:", err);
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  const exposeMessage = status < 500 || process.env.NODE_ENV !== "production";
+  const safeMessage = exposeMessage ? (err.message || "Request error") : "Internal Server Error";
+  return res.status(status).json({ message: safeMessage });
+});
+
 const PORT = process.env.PORT || 5000;
 
 async function bootstrap() {
@@ -126,23 +132,24 @@ async function bootstrap() {
     await connectDB();
     const { startDailyTableResetJob } = require('./services/tableResetService');
     const { startDailyCigaretteRolloverJob } = require('./services/cigaretteBalanceService');
+    const { startDailyKitchenRolloverJob } = require('./services/kitchenStockService');
     startDailyTableResetJob();
     startDailyCigaretteRolloverJob();
+    startDailyKitchenRolloverJob();
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('MongoDB connection failed:', error.message);
     process.exit(1);
   }
 
-  initSessionStore()
-    .then(({ mode }) => {
-      // eslint-disable-next-line no-console
-      console.log(`Session store initialized in ${mode} mode`);
-    })
-    .catch((error) => {
-      // eslint-disable-next-line no-console
-      console.warn(`Session store initialization failed, using ${getSessionStoreMode()} mode:`, error.message);
-    });
+  try {
+    const { mode } = await initSessionStore();
+    // eslint-disable-next-line no-console
+    console.log(`Session store initialized in ${mode} mode`);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`Session store initialization failed, using ${getSessionStoreMode()} mode:`, error.message);
+  }
 
   server.listen(PORT, () => console.log(`Server started on port ${PORT}`));
 }

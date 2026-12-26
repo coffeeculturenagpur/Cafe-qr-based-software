@@ -11,5 +11,6 @@ const customerSchema = new mongoose.Schema(
 );
 
 customerSchema.index({ phone: 1 }, { unique: true });
+customerSchema.index({ lastCafeId: 1, updatedAt: -1 });
 
 module.exports = mongoose.model("Customer", customerSchema);

@@ -18,7 +18,7 @@ import {
   Sun,
   Moon,
   IndianRupee,
-  Cigarette,
+  Package,
   Printer,
   StickyNote,
 } from "lucide-react";
@@ -98,7 +98,7 @@ export function StaffShell({
     navLinks.push({ href: "/kitchen", label: "Chef dashboard", icon: LayoutDashboard });
     navLinks.push({ href: staffNav.historyHref || "/kitchen/history", label: "Order history", icon: History });
     navLinks.push({ href: "/kitchen/revenue", label: "Revenue", icon: IndianRupee });
-    navLinks.push({ href: "/kitchen/cigarettes", label: "Cigarette filling", icon: Cigarette });
+    navLinks.push({ href: "/kitchen/stocks", label: "Stocks", icon: Package });
     navLinks.push({ href: "/kitchen/notes", label: "Notes", icon: StickyNote });
   } else if (staffNav?.variant === "waiter") {
     navLinks.push({ href: "/waiter", label: "Waiter dashboard", icon: LayoutDashboard });
@@ -234,7 +234,9 @@ export function StaffShell({
             <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
               <ul className="space-y-1">
                 {navLinks.map(({ href, label, icon: Icon }) => {
-                  const active = pathname === href;
+                  const active =
+                    pathname === href ||
+                    (href === "/kitchen/stocks" && pathname === "/kitchen/cigarettes");
                   return (
                     <li key={href + label}>
                       <Link

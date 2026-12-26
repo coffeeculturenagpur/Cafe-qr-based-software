@@ -31,7 +31,11 @@ const userSchema = new mongoose.Schema({
         default: null,
         index: true,
     },
+}, {
+    timestamps: true,
 });
+
+userSchema.index({ cafeId: 1, role: 1 });
 
 userSchema.pre('validate', function (next) {
     if (!this.email && !this.username) {

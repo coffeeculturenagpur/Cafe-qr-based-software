@@ -8,7 +8,19 @@ const { requireAuth, requireRole } = require("../middleware/auth");
 router.use(requireAuth);
 router.use(requireRole(["cafe_admin", "super_admin"]));
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const ALLOWED_MENU_EXTENSIONS = /\.(csv|xlsx|xls)$/i;
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const name = String(file?.originalname || "").trim();
+    if (!ALLOWED_MENU_EXTENSIONS.test(name)) {
+      return cb(new Error("Only .csv, .xlsx, or .xls files are allowed"));
+    }
+    return cb(null, true);
+  },
+});
 
 const handleFileUpload = (req, res, next) => {
   upload.any()(req, res, (err) => {
