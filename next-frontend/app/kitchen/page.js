@@ -1921,16 +1921,6 @@ export default function KitchenPage() {
                 Manage Stocks →
               </Link>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {lowStockReminders.map((rem) => (
-                <span
-                  key={rem.key}
-                  className="inline-flex items-center rounded-md border border-amber-200 bg-white/90 px-2.5 py-1 text-xs font-bold text-amber-900 dark:border-amber-800/60 dark:bg-slate-900 dark:text-amber-200"
-                >
-                  {rem.message} ({rem.unitsRemaining} {rem.unitLabel})
-                </span>
-              ))}
-            </div>
           </div>
         ) : null}
 
