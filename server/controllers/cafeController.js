@@ -6,7 +6,7 @@ const { canAccessCafe, forbiddenTenant } = require("../utils/tenant");
 const { toValidObjectId, sanitizeHttpUrl } = require("../utils/security");
 
 const PUBLIC_CAFE_SELECT =
-  "-kitchenStockItems -kitchenHiddenStockKeys -kitchenPrincipalBalance -kitchenPreviousDayBalance -kitchenBalanceRolloverDateIst -kitchenEggPerOmelette -cigarettePrincipalBalance -cigarettePreviousDayBalance -cigaretteBalanceRolloverDateIst -__v";
+  "-kitchenStockItems -kitchenHiddenStockKeys -kitchenPrincipalBalance -kitchenPreviousDayBalance -kitchenBalanceRolloverDateIst -kitchenEggPerOmelette -kitchenVegetablesPrincipal -cigarettePrincipalBalance -cigarettePreviousDayBalance -cigaretteBalanceRolloverDateIst -__v";
 
 exports.listCafes = async (req, res) => {
   try {

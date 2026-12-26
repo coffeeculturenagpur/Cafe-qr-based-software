@@ -11,27 +11,45 @@ const {
   addCustomKitchenStockItem,
   updateKitchenStockEntry,
   deleteKitchenStockEntry,
+  resetAllKitchenStockCounts,
 } = require("../services/kitchenStockService");
 
 test("Kitchen Stock catalog covers all required items and pack conversions", () => {
   const hydrated = hydrateStockItems({
     kitchenStockItems: [
       { key: "sandwich_bread", unitsRemaining: 18, lowStockThreshold: 18 },
-      { key: "fries", unitsRemaining: 13, lowStockThreshold: 8, friesPackSizeKg: 2.5 },
+      { key: "fries", unitsRemaining: 2500, lowStockThreshold: 720, friesPackSizeKg: 2.5 },
+      { key: "water_bottles", unitsRemaining: 25, lowStockThreshold: 5 },
+      { key: "maggi", unitsRemaining: 12, lowStockThreshold: 6 },
       { key: "cheese_slice", unitsRemaining: 8, lowStockThreshold: 10 },
     ],
   });
 
-  assert.ok(KITCHEN_STOCK_CATALOG.length >= 23);
+  assert.ok(KITCHEN_STOCK_CATALOG.length >= 43);
   const bread = hydrated.find((i) => i.key === "sandwich_bread");
   assert.equal(bread.unitsPerPack, 18);
   assert.equal(bread.packsRemaining, 1);
   assert.equal(bread.isLowStock, true);
 
   const fries = hydrated.find((i) => i.key === "fries");
-  assert.equal(fries.unitsPerPack, 13);
+  assert.equal(fries.unitsPerPack, 2500);
   assert.equal(fries.packsRemaining, 1);
   assert.equal(fries.isLowStock, false);
+
+  const water = hydrated.find((i) => i.key === "water_bottles");
+  assert.equal(water.unitsPerPack, 25);
+  assert.equal(water.packsRemaining, 1);
+
+  const maggi = hydrated.find((i) => i.key === "maggi");
+  assert.equal(maggi.unitsPerPack, 12);
+  assert.equal(maggi.packsRemaining, 1);
+
+  assert.equal(hydrated.filter((i) => i.group === "syrup").length, 11);
+  assert.ok(hydrated.find((i) => i.key === "kitkat"));
+  assert.ok(hydrated.find((i) => i.key === "paneer" && i.unitsPerPack === 200));
+  assert.ok(hydrated.find((i) => i.key === "butter" && i.unitsPerPack === 250));
+  assert.ok(hydrated.find((i) => i.key === "nutella" && i.unitsPerPack === 20));
+  assert.ok(hydrated.find((i) => i.key === "sugar_bag" && i.unitsPerPack === 1));
 
   const reminders = buildLowStockReminders(hydrated);
   const cheeseReminder = reminders.find((r) => r.key === "cheese_slice");
@@ -52,6 +70,7 @@ test("computeOrderIngredientDeductions applies exact recipe conversions and igno
       { name: "Belgium Pastry", qty: 1, category: "Pastry" },
       { name: "Diet Coke", qty: 1, category: "Regulars" },
       { name: "Water (500ml)", qty: 1, category: "Regulars" },
+      { name: "KitKat Shake", qty: 1, category: "Shakes" },
       { name: "Advance", qty: 2, category: "Cigarettes" },
     ],
     { categorySet, eggPerOmelette: 3 }
@@ -64,12 +83,13 @@ test("computeOrderIngredientDeductions applies exact recipe conversions and igno
   assert.equal(deductions.get("cheese_cube"), 1.5); // 1 + 0.5
   assert.equal(deductions.get("patty"), 3); // 2 + 1
   assert.equal(deductions.get("maggi"), 1.5);
-  assert.equal(deductions.get("fries"), 1);
+  assert.equal(deductions.get("fries"), 180);
   assert.equal(deductions.get("egg"), 3);
   assert.equal(deductions.get("brownie"), 1);
   assert.equal(deductions.get("cake_pastry"), 1);
   assert.equal(deductions.get("diet_coke"), 1);
   assert.equal(deductions.get("water_bottles"), 1);
+  assert.equal(deductions.get("kitkat"), 1);
 });
 
 test("deductFromKitchenBalances deducts Previous Day Amount first then Principal", async () => {
@@ -179,12 +199,26 @@ test("addCustomKitchenStockItem persists custom items and updateKitchenStockEntr
     const oatMilkAfter = updated.items.find((i) => i.key === "custom_oat_milk");
     assert.equal(oatMilkAfter.unitsRemaining, 15);
 
+    const afterReset = await resetAllKitchenStockCounts("cafe-custom");
+    const resetOatMilk = afterReset.items.find((i) => i.key === "custom_oat_milk");
+    assert.ok(resetOatMilk);
+    assert.equal(resetOatMilk.unitsRemaining, 0);
+
     const partialDeduct = await updateKitchenStockEntry("cafe-custom", {
+      key: "custom_oat_milk",
+      addPacks: 15,
+    });
+    assert.equal(
+      partialDeduct.items.find((i) => i.key === "custom_oat_milk").unitsRemaining,
+      15
+    );
+
+    const deducted = await updateKitchenStockEntry("cafe-custom", {
       key: "custom_oat_milk",
       deductUnits: 4,
     });
     assert.equal(
-      partialDeduct.items.find((i) => i.key === "custom_oat_milk").unitsRemaining,
+      deducted.items.find((i) => i.key === "custom_oat_milk").unitsRemaining,
       11
     );
 

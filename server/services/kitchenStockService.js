@@ -10,15 +10,41 @@ const kitchenLedger = createBalanceLedger({
   logPrefix: "[kitchen-rollover]",
 });
 
+const SYRUP_FLAVORS = [
+  "Orange",
+  "Mango",
+  "Bubblegum",
+  "Green Apple",
+  "Hazelnut",
+  "Blueberry",
+  "Cranberry",
+  "Watermelon",
+  "Vanilla",
+  "Caramel",
+  "Strawberry",
+];
+
+const SYRUP_STOCK_ITEMS = SYRUP_FLAVORS.map((flavor) => ({
+  key: `syrup_${flavor.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+  name: `${flavor} Syrup`,
+  group: "syrup",
+  unitLabel: "bottles",
+  packName: "bottle",
+  unitsPerPack: 1,
+  packDescription: "Syrup · 1 unit = 1 bottle",
+  defaultLowThreshold: 1,
+}));
+
 const KITCHEN_STOCK_CATALOG = [
   // Beverages & direct 1:1 items
-  { key: "water_bottles", name: "Water Bottles", group: "beverage", unitLabel: "bottles", packName: "bottle", unitsPerPack: 1, packDescription: "1 unit = 1 bottle", defaultLowThreshold: 5 },
+  { key: "water_bottles", name: "Water Bottles", group: "beverage", unitLabel: "bottles", packName: "bag", unitsPerPack: 25, packDescription: "1 bag = 25 bottles", defaultLowThreshold: 5 },
   { key: "diet_coke", name: "Diet Coke", group: "beverage", unitLabel: "cans", packName: "can", unitsPerPack: 1, packDescription: "1 unit = 1 can/bottle", defaultLowThreshold: 5 },
   { key: "monster", name: "Monster", group: "beverage", unitLabel: "cans", packName: "can", unitsPerPack: 1, packDescription: "1 unit = 1 can", defaultLowThreshold: 3 },
   { key: "red_bull", name: "Red Bull", group: "beverage", unitLabel: "cans", packName: "can", unitsPerPack: 1, packDescription: "1 unit = 1 can", defaultLowThreshold: 3 },
   { key: "ginger_ale", name: "Ginger Ale", group: "beverage", unitLabel: "bottles", packName: "bottle", unitsPerPack: 1, packDescription: "1 unit = 1 bottle", defaultLowThreshold: 3 },
   { key: "tonic_water", name: "Tonic Water", group: "beverage", unitLabel: "bottles", packName: "bottle", unitsPerPack: 1, packDescription: "1 unit = 1 bottle", defaultLowThreshold: 3 },
   { key: "cake_pastry", name: "Cake / Pastry", group: "beverage", unitLabel: "pcs", packName: "pc", unitsPerPack: 1, packDescription: "1 unit = 1 piece", defaultLowThreshold: 3 },
+  { key: "kitkat", name: "KitKat", group: "beverage", unitLabel: "units", packName: "unit", unitsPerPack: 1, packDescription: "1 unit per KitKat drink ordered", defaultLowThreshold: 3 },
 
   // Ingredients & pack-to-unit conversions
   { key: "sandwich_bread", name: "Sandwich Bread", group: "ingredient", unitLabel: "slices", packName: "pkt", unitsPerPack: 18, packDescription: "1 pkt = 9 sandwiches (18 slices)", defaultLowThreshold: 18 },
@@ -27,25 +53,36 @@ const KITCHEN_STOCK_CATALOG = [
   { key: "cheese_slice", name: "Cheese Slice", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 10, packDescription: "1 pkt = 10 pieces", defaultLowThreshold: 10 },
   { key: "cheese_cube", name: "Cheese Cube", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 8, packDescription: "1 pkt = 8 pieces", defaultLowThreshold: 4 },
   { key: "patty", name: "Patty", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 6, packDescription: "1 pkt = 6 pieces", defaultLowThreshold: 6 },
-  { key: "maggi", name: "Maggi", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 8, packDescription: "1 pkt = 8 pieces", defaultLowThreshold: 4 },
-  { key: "fries", name: "Fries", group: "ingredient", unitLabel: "plates", packName: "pkt", unitsPerPack: 8, packDescription: "1.5 kg = 8 plates / 2.5 kg = 13 plates", defaultLowThreshold: 8, supportsFriesPackSizes: true },
-  { key: "brownie", name: "Brownie", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 3, packDescription: "1 pkt = 3 pieces", defaultLowThreshold: 3 },
+  { key: "maggi", name: "Maggi", group: "ingredient", unitLabel: "slabs", packName: "pkt", unitsPerPack: 12, packDescription: "1 pkt = 12 pieces/slabs (1.5 slabs/plate)", defaultLowThreshold: 6 },
+  { key: "fries", name: "Fries", group: "ingredient", unitLabel: "g", packName: "pkt", unitsPerPack: 1500, packDescription: "1.5 kg (1500 g) / 2.5 kg (2500 g) · 180 g/plate", defaultLowThreshold: 720, supportsFriesPackSizes: true },
+  { key: "brownie", name: "Brownie", group: "ingredient", unitLabel: "pcs", packName: "pkt", unitsPerPack: 3, packDescription: "1 pkt = 3 pieces (1 pc/order)", defaultLowThreshold: 3 },
   { key: "egg", name: "Egg", group: "ingredient", unitLabel: "eggs", packName: "tray", unitsPerPack: 12, packDescription: "1 tray/pkt = 12 pieces", defaultLowThreshold: 6 },
+  { key: "paneer", name: "Paneer", group: "ingredient", unitLabel: "g", packName: "pkt", unitsPerPack: 200, packDescription: "200 g per pkt", defaultLowThreshold: 200 },
+  { key: "butter", name: "Butter", group: "ingredient", unitLabel: "g", packName: "pkt", unitsPerPack: 250, packDescription: "250 g per pkt", defaultLowThreshold: 250 },
+  { key: "nutella", name: "Nutella", group: "ingredient", unitLabel: "g", packName: "pack", unitsPerPack: 20, packDescription: "20 g per pack", defaultLowThreshold: 40 },
   { key: "cold_brew_beans", name: "Cold Brew Beans", group: "ingredient", unitLabel: "kg", packName: "pkt", unitsPerPack: 1, packDescription: "1 kg per pkt", defaultLowThreshold: 1 },
   { key: "coffee_beans", name: "Coffee Beans", group: "ingredient", unitLabel: "kg", packName: "pkt", unitsPerPack: 3, packDescription: "3 kg per pkt", defaultLowThreshold: 3 },
 
   // Other consumables
+  { key: "sugar_bag", name: "Sugar Bag", group: "consumable", unitLabel: "kg", packName: "bag", unitsPerPack: 1, packDescription: "1 kg per bag", defaultLowThreshold: 1 },
+  { key: "ice_tea_powder", name: "Ice Tea Powder", group: "consumable", unitLabel: "pkts", packName: "pkt", unitsPerPack: 1, packDescription: "1 pkt", defaultLowThreshold: 1 },
+  { key: "chocolate_powder", name: "Chocolate Powder", group: "consumable", unitLabel: "pkts", packName: "pkt", unitsPerPack: 1, packDescription: "1 pkt", defaultLowThreshold: 1 },
+  { key: "milk", name: "Milk", group: "consumable", unitLabel: "units", packName: "unit", unitsPerPack: 1, packDescription: "Standard unit", defaultLowThreshold: 2 },
+  { key: "oil", name: "Oil", group: "consumable", unitLabel: "units", packName: "unit", unitsPerPack: 1, packDescription: "Standard unit", defaultLowThreshold: 1 },
   { key: "whipped_cream", name: "Whipped Cream", group: "consumable", unitLabel: "pkts", packName: "pkt", unitsPerPack: 1, packDescription: "1 pkt / unit", defaultLowThreshold: 1 },
   { key: "white_sugar", name: "White Sugar", group: "consumable", unitLabel: "pkts", packName: "pkt", unitsPerPack: 1, packDescription: "1 pkt / unit", defaultLowThreshold: 1 },
   { key: "brown_sugar", name: "Brown Sugar", group: "consumable", unitLabel: "pkts", packName: "pkt", unitsPerPack: 1, packDescription: "1 pkt / unit", defaultLowThreshold: 1 },
   { key: "condensed_milk", name: "Condensed Milk", group: "consumable", unitLabel: "tins", packName: "tin", unitsPerPack: 1, packDescription: "1 tin / pkt", defaultLowThreshold: 1 },
+
+  // Individual Syrup Flavors
+  ...SYRUP_STOCK_ITEMS,
 ];
 
 const CATALOG_BY_KEY = new Map(KITCHEN_STOCK_CATALOG.map((item) => [item.key, item]));
 
 function resolveUnitsPerPack(catalogItem, storedItem) {
   if (catalogItem.key === "fries") {
-    return Number(storedItem?.friesPackSizeKg) === 2.5 ? 13 : 8;
+    return Number(storedItem?.friesPackSizeKg) === 2.5 ? 2500 : 1500;
   }
   return catalogItem.unitsPerPack;
 }
@@ -180,6 +217,7 @@ function buildKitchenStocksResponse(cafe, balanceSnapshot) {
   return {
     ...balanceSnapshot,
     eggPerOmelette: Number(cafe?.kitchenEggPerOmelette || 2),
+    vegetablesPrincipal: Number(Number(cafe?.kitchenVegetablesPrincipal || 0).toFixed(2)),
     items,
     lowStockReminders,
   };
@@ -227,7 +265,7 @@ function computeOrderIngredientDeductions(
       addDeduction("multigrain_bread", 1 * qty);
       addDeduction("cheese_slice", 1 * qty);
     } else if (name.includes("fries")) {
-      addDeduction("fries", 1 * qty);
+      addDeduction("fries", 180 * qty);
     } else if (name.includes("omelette") || name.includes("omelet")) {
       addDeduction("egg", Math.max(0.5, Number(eggPerOmelette || 2)) * qty);
     } else if (name.includes("brownie")) {
@@ -255,6 +293,8 @@ function computeOrderIngredientDeductions(
       addDeduction("ginger_ale", 1 * qty);
     } else if (name.includes("tonic")) {
       addDeduction("tonic_water", 1 * qty);
+    } else if (name.includes("kitkat") || name.includes("kit kat")) {
+      addDeduction("kitkat", 1 * qty);
     }
   }
 
@@ -262,7 +302,7 @@ function computeOrderIngredientDeductions(
 }
 
 const KITCHEN_CAFE_SELECT =
-  "kitchenPrincipalBalance kitchenPreviousDayBalance kitchenBalanceRolloverDateIst kitchenEggPerOmelette kitchenStockItems kitchenHiddenStockKeys";
+  "kitchenPrincipalBalance kitchenPreviousDayBalance kitchenBalanceRolloverDateIst kitchenEggPerOmelette kitchenVegetablesPrincipal kitchenStockItems kitchenHiddenStockKeys";
 
 async function getKitchenStocksSnapshot(cafeId, now = new Date()) {
   const [balanceSnapshot, cafe] = await Promise.all([
@@ -573,6 +613,33 @@ async function deductKitchenStockForOrder(cafeId, items) {
   return buildKitchenStocksResponse(updatedCafe || { ...cafe, kitchenStockItems: nextStockItems }, balanceSnapshot);
 }
 
+async function resetAllKitchenStockCounts(cafeId) {
+  const cafe = await Cafe.findById(cafeId).select(KITCHEN_CAFE_SELECT).lean();
+  if (!cafe) return null;
+
+  const hydrated = hydrateStockItems(cafe);
+  const resetList = serializeStockItems(
+    hydrated.map((it) => ({
+      ...it,
+      unitsRemaining: 0,
+    }))
+  );
+
+  const updatedCafe = await Cafe.findByIdAndUpdate(
+    cafeId,
+    { $set: { kitchenStockItems: resetList } },
+    { new: true }
+  )
+    .select(KITCHEN_CAFE_SELECT)
+    .lean();
+
+  const balanceSnapshot = await kitchenLedger.ensureRolloverForCafe(cafeId);
+  return buildKitchenStocksResponse(
+    updatedCafe || { ...cafe, kitchenStockItems: resetList },
+    balanceSnapshot
+  );
+}
+
 module.exports = {
   KITCHEN_STOCK_CATALOG,
   CATALOG_BY_KEY,
@@ -583,6 +650,7 @@ module.exports = {
   addCustomKitchenStockItem,
   updateKitchenStockEntry,
   deleteKitchenStockEntry,
+  resetAllKitchenStockCounts,
   deductKitchenStockForOrder,
   ensureKitchenBalanceRolloverForCafe: kitchenLedger.ensureRolloverForCafe,
   rolloverAllKitchenBalancesAtMidnightIst: kitchenLedger.rolloverAllCafes,

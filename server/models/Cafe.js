@@ -52,6 +52,8 @@ const cafeSchema = new mongoose.Schema(
     kitchenBalanceRolloverDateIst: { type: String, default: "", trim: true },
     /** Configurable egg count deducted per omelette order (default 2 eggs). */
     kitchenEggPerOmelette: { type: Number, default: 2, min: 0.5 },
+    /** Amount-only daily principal (INR) tracked for Vegetables. */
+    kitchenVegetablesPrincipal: { type: Number, default: 0, min: 0 },
     /** Kitchen Stocks inventory (beverages, ingredients, and consumables). */
     kitchenStockItems: {
       type: [

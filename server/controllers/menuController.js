@@ -11,6 +11,7 @@ const {
   updateKitchenStockEntry,
   addCustomKitchenStockItem,
   deleteKitchenStockEntry,
+  resetAllKitchenStockCounts,
 } = require("../services/kitchenStockService");
 
 let parse = null;
@@ -299,6 +300,13 @@ exports.updateKitchenPrincipalBalance = async (req, res) => {
       }
       updates.kitchenEggPerOmelette = Number(eggPerOmelette.toFixed(2));
     }
+    if (req.body?.vegetablesPrincipal !== undefined && req.body?.vegetablesPrincipal !== null) {
+      const vegetablesPrincipal = Number(req.body.vegetablesPrincipal);
+      if (!Number.isFinite(vegetablesPrincipal) || vegetablesPrincipal < 0) {
+        return res.status(400).json({ message: "Vegetables principal amount must be a non-negative number" });
+      }
+      updates.kitchenVegetablesPrincipal = Number(vegetablesPrincipal.toFixed(2));
+    }
 
     const existing = await ensureKitchenBalanceRolloverForCafe(cafeId);
     if (!existing) return res.status(404).json({ message: "Cafe not found" });
@@ -345,6 +353,19 @@ exports.deleteKitchenStockItem = async (req, res) => {
     if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
     if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
     const snapshot = await deleteKitchenStockEntry(cafeId, req.params.key);
+    if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || "Server error" });
+  }
+};
+
+exports.resetKitchenStocks = async (req, res) => {
+  try {
+    const cafeId = toValidObjectId(req.params.cafeId);
+    if (!cafeId) return res.status(400).json({ message: "Invalid cafeId" });
+    if (!canAccessCafe(req.user, String(cafeId))) return forbiddenTenant(res);
+    const snapshot = await resetAllKitchenStockCounts(cafeId);
     if (!snapshot) return res.status(404).json({ message: "Cafe not found" });
     return res.json(snapshot);
   } catch (error) {

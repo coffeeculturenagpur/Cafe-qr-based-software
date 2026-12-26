@@ -60,6 +60,12 @@ router.delete(
   requireRole(['kitchen', 'cafe_admin', 'super_admin']),
   menuController.deleteKitchenStockItem
 );
+router.post(
+  '/kitchen-stocks/:cafeId/reset',
+  requireAuth,
+  requireRole(['kitchen', 'cafe_admin', 'super_admin']),
+  menuController.resetKitchenStocks
+);
 router.get('/:cafeId', menuController.getMenuByCafe);
 
 //admin routes
